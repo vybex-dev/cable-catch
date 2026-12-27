@@ -1,0 +1,156 @@
+<title>CableCatch replay</title>
+<meta name="claude:search" content="Physics debug replay for CableCatch, a simulator where four ship-mounted cables catch a descending rocket booster. Pick a recorded attempt, play or scrub it, rotate the 3D view, and read cable distances and hook loads.">
+<style>
+/* layout: controls on top, 3D view beside top-down view and readouts; stacks on narrow screens */
+:root{--bg:#edf1f3;--panel:#fbfcfd;--ink:#13232e;--muted:#5a6d79;--line:#c6d1d8;--cable:#c4500a;--hook:#1d6f8f;--ok:#1f7a45;--bad:#b3261e;--hull:#dfe6ea;--head:'Barlow Condensed','Arial Narrow',sans-serif;--body:'IBM Plex Sans',system-ui,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c151c;--panel:#131f28;--ink:#e3ecf1;--muted:#8fa3b0;--line:#2b3d4a;--cable:#ff8a3d;--hook:#63c2e0;--ok:#5fcf8c;--bad:#ff7a70;--hull:#3b4e5c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0c151c;--panel:#131f28;--ink:#e3ecf1;--muted:#8fa3b0;--line:#2b3d4a;--cable:#ff8a3d;--hook:#63c2e0;--ok:#5fcf8c;--bad:#ff7a70;--hull:#3b4e5c;color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);padding-block:18px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font:600 28px/1.1 var(--head);margin:0 0 4px}h2{font:600 17px var(--head);margin:0 0 6px;letter-spacing:.02em}
+p{margin:0 0 12px;color:var(--muted);max-width:65ch}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:6px 12px;cursor:pointer}
+button[aria-pressed="true"]{border-color:var(--hook);box-shadow:inset 0 0 0 1px var(--hook)}
+button:focus-visible,select:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid var(--hook);outline-offset:2px}
+input[type=range]{flex:1;min-width:140px;accent-color:var(--hook)}
+.grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px}
+@media (max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px;min-width:0}
+canvas{display:block;width:100%;touch-action:none}
+#view{height:min(70vh,620px);min-height:340px;cursor:grab}
+#top{aspect-ratio:1}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{text-align:left;padding:3px 4px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}
+.bar{height:6px;background:var(--line);width:100%;min-width:40px}.bar i{display:block;height:100%;background:var(--hook)}
+#status{font:600 20px var(--head)}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600&family=IBM+Plex+Mono&family=IBM+Plex+Sans:wght@400;500&display=swap">
+<h1>CableCatch replay</h1>
+<p>Recorded runs of the Phase 1 physics. The cables follow a scripted test driver that reads the true state. Nothing here is learned yet.</p>
+<div class="row"><select id="episode" aria-label="Attempt"></select>
+<button data-cam="overview" aria-pressed="true">Overview</button><button data-cam="close" aria-pressed="false">Cable close-up</button><button data-cam="side" aria-pressed="false">Side</button></div>
+<div class="row"><button id="play">Pause</button><button id="speed">Speed 1x</button>
+<input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Time"><span class="num" id="clock"></span></div>
+<div class="grid">
+ <div class="panel"><div id="status" aria-live="polite"></div><canvas id="view" tabindex="0" aria-label="3D view. Drag or use arrow keys to rotate, scroll to zoom."></canvas></div>
+ <div class="panel"><h2>Looking down at the cable plane</h2><canvas id="top"></canvas>
+  <table><thead><tr><th>Cable</th><th>Distance to axis</th><th>Hook load</th></tr></thead><tbody id="cables"></tbody></table>
+  <p class="num" id="facts" style="margin:8px 0 0;font-size:12px"></p></div>
+</div>
+<script>
+const DATA = /*DATA*/null;
+const G = DATA.geometry, NAMES = ["+x","-x","+y","-y"], OUT = [[1,0],[-1,0],[0,1],[0,-1]];
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let ep = DATA.episodes[0], time = 0, playing = true, speed = 1, last = null;
+let cam = {az:-0.9, el:0.28, dist:170, z:48};
+const CAMS = {overview:{az:-0.9,el:0.28,dist:170,z:48}, close:{az:-0.8,el:0.75,dist:48,z:45}, side:{az:-Math.PI/2,el:0,dist:120,z:52}};
+
+DATA.episodes.forEach((e,i)=>$("episode").add(new Option(e.label,i)));
+$("cables").innerHTML = NAMES.map((n,i)=>`<tr><td>${n}</td><td class="num" id="d${i}"></td><td><div class="bar"><i id="b${i}"></i></div><span class="num" id="l${i}"></span></td></tr>`).join("");
+
+const lerp=(a,b,f)=>a+(b-a)*f;
+function frameAt(t){
+  const F=ep.frames; let lo=0, hi=F.length-1;
+  while(hi-lo>1){const m=(lo+hi)>>1; (F[m][0]<=t)?lo=m:hi=m;}
+  const a=F[lo], b=F[hi], f=Math.min(1,Math.max(0,(t-a[0])/((b[0]-a[0])||1)));
+  const v=a.map((x,i)=>lerp(x,b[i],f));
+  const q=v.slice(4,8), n=Math.hypot(...q); const [w,x,y,z]=q.map(c=>c/n);
+  const R=[[1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y)],[2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x)],[2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y)]];
+  const src=f<1?a:b;
+  return {pos:v.slice(1,4), R, cable:v.slice(8,12), engaged:src.slice(12,16), load:v.slice(16,20), engine:src[20], vel:v.slice(21,24)};
+}
+// Point fixed to the booster: height h above the base, offset (u,v) in body x,y.
+function body(s,h,u,v){const l=[u,v,h-G.com_height];return [0,1,2].map(i=>s.pos[i]+s.R[i][0]*l[0]+s.R[i][1]*l[1]+s.R[i][2]*l[2]);}
+function axisAtPlane(s){const b=body(s,0,0,0), a=[s.R[0][2],s.R[1][2],s.R[2][2]], along=(G.plane-b[2])/a[2];
+  return {x:b[0]+along*a[0], y:b[1]+along*a[1], spans:along>=0&&along<=G.length};}
+
+function fit(c){const r=c.getBoundingClientRect(), k=devicePixelRatio||1;
+  if(c.width!==Math.round(r.width*k)||c.height!==Math.round(r.height*k)){c.width=Math.round(r.width*k);c.height=Math.round(r.height*k);}
+  const g=c.getContext("2d"); g.setTransform(k,0,0,k,0,0); g.clearRect(0,0,r.width,r.height); return [g,r.width,r.height];}
+
+function draw3d(s){
+  const [g,W,H]=fit($("view")), f=Math.min(W,H)*1.5;
+  const ca=Math.cos(cam.az), sa=Math.sin(cam.az), ce=Math.cos(cam.el), se=Math.sin(cam.el);
+  const proj=p=>{const x=p[0], y=p[1], z=p[2]-cam.z;
+    const rx=ca*x-sa*y, ry=sa*x+ca*y, depth=cam.dist+ry*ce-z*se, up=z*ce+ry*se;
+    return [W/2+f*rx/depth, H/2-f*up/depth, depth];};
+  const items=[];
+  const line=(a,b,color,width)=>{const n=12; for(let i=0;i<n;i++){
+    const p=proj(a.map((v,k)=>lerp(v,b[k],i/n))), q=proj(a.map((v,k)=>lerp(v,b[k],(i+1)/n)));
+    items.push({d:(p[2]+q[2])/2, run(){g.strokeStyle=color;g.lineWidth=width;g.beginPath();g.moveTo(p[0],p[1]);g.lineTo(q[0],q[1]);g.stroke();}});}};
+  const M=G.travel_max, muted=css("--line");
+  for(let k=-20;k<=20;k+=10){line([k,-20,0],[k,20,0],muted,1); line([-20,k,0],[20,k,0],muted,1);}
+  const corners=[[M,M],[-M,M],[-M,-M],[M,-M]];
+  corners.forEach(([x,y],i)=>{const [x2,y2]=corners[(i+1)%4]; line([x,y,0],[x,y,G.plane],css("--muted"),1.5); line([x,y,G.plane],[x2,y2,G.plane],css("--muted"),1.5);});
+  OUT.forEach(([nx,ny],i)=>{const c=s.cable[i], ax=nx*c, ay=ny*c;
+    line([ax-Math.abs(ny)*M, ay-Math.abs(nx)*M, G.plane],[ax+Math.abs(ny)*M, ay+Math.abs(nx)*M, G.plane], s.engaged[i]?css("--ok"):css("--cable"), 2.5);});
+  const sides=16, levels=[0,8,16,24,32,G.length], hull=css("--hull"), edge=css("--muted");
+  const ring=h=>Array.from({length:sides},(_,i)=>{const a=2*Math.PI*i/sides; return proj(body(s,h,G.radius*Math.cos(a),G.radius*Math.sin(a)));});
+  const rings=levels.map(ring);
+  for(let j=0;j<levels.length-1;j++) for(let i=0;i<sides;i++){const q=[rings[j][i],rings[j][(i+1)%sides],rings[j+1][(i+1)%sides],rings[j+1][i]];
+    items.push({d:(q[0][2]+q[1][2]+q[2][2]+q[3][2])/4, run(){g.fillStyle=hull;g.strokeStyle=edge;g.lineWidth=.5;g.beginPath();q.forEach((p,k)=>k?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fill();g.stroke();}});}
+  OUT.forEach(([nx,ny],i)=>line(body(s,G.hook_height,nx*G.radius,ny*G.radius), body(s,G.hook_height,nx*G.hook_radius,ny*G.hook_radius), s.engaged[i]?css("--ok"):css("--hook"), 5));
+  if(s.engine){const tip=body(s,-9,0,0); [[1.2,0],[-1.2,0],[0,1.2],[0,-1.2]].forEach(([u,v])=>line(body(s,0,u,v),tip,css("--cable"),2));}
+  items.sort((a,b)=>b.d-a.d).forEach(i=>i.run());
+}
+
+function drawTop(s){
+  const [g,W,H]=fit($("top")), c=axisAtPlane(s), span=8, k=W/(2*span);
+  const P=(x,y)=>[W/2+x*k, H/2-y*k];
+  g.font="11px "+css("--mono"); g.fillStyle=css("--muted"); g.fillText("+x →",W-36,H/2-5); g.fillText("+y ↑",W/2+5,12);
+  g.strokeStyle=css("--line"); g.lineWidth=1; g.beginPath(); g.moveTo(0,H/2);g.lineTo(W,H/2);g.moveTo(W/2,0);g.lineTo(W/2,H); g.stroke();
+  g.fillStyle=css("--hull"); g.strokeStyle=css("--muted"); g.setLineDash(c.spans?[]:[4,4]);
+  g.beginPath(); g.arc(...P(c.x,c.y),G.radius*k,0,7); if(c.spans)g.fill(); g.stroke(); g.setLineDash([]);
+  OUT.forEach(([nx,ny],i)=>{const d=s.cable[i]; g.strokeStyle=s.engaged[i]?css("--ok"):css("--cable"); g.lineWidth=2.5; g.beginPath();
+    g.moveTo(...P(nx*d-Math.abs(ny)*span, ny*d-Math.abs(nx)*span)); g.lineTo(...P(nx*d+Math.abs(ny)*span, ny*d+Math.abs(nx)*span)); g.stroke();
+    const tip=body(s,G.hook_height,nx*G.hook_radius,ny*G.hook_radius), root=body(s,G.hook_height,nx*G.radius,ny*G.radius);
+    g.strokeStyle=css("--hook"); g.lineWidth=2; g.beginPath(); g.moveTo(...P(root[0],root[1])); g.lineTo(...P(tip[0],tip[1])); g.stroke();
+    g.fillStyle=s.engaged[i]?css("--ok"):css("--hook"); g.beginPath(); g.arc(...P(tip[0],tip[1]),4,0,7); g.fill();});
+  return c;
+}
+
+function readouts(s,c){
+  OUT.forEach(([nx,ny],i)=>{
+    const d=s.cable[i]-(nx*c.x+ny*c.y), tip=body(s,G.hook_height,nx*G.hook_radius,ny*G.hook_radius);
+    const reach=nx*(tip[0]-c.x)+ny*(tip[1]-c.y);
+    const word=d<G.radius?(c.spans?"in body":"would hit"):d<=reach?"in window":"too wide";
+    $("d"+i).textContent=`${d.toFixed(2)} m, ${word}`;
+    $("d"+i).style.color=d<G.radius&&c.spans?css("--bad"):"";
+    $("b"+i).style.width=Math.min(100,s.load[i]/G.load_limit*100)+"%";
+    $("b"+i).style.background=s.load[i]>G.load_limit?css("--bad"):"";
+    $("l"+i).textContent=s.load[i].toFixed(0)+" kN";
+  });
+  const hookH=body(s,G.hook_height,0,0)[2]-G.plane;
+  $("facts").textContent=`Hooks ${Math.abs(hookH).toFixed(1)} m ${hookH<0?"below the resting cable height":"above cables"}. Sinking ${Math.max(0,-s.vel[2]).toFixed(2)} m/s. Engine ${s.engine?"on":"off"}. Load limit ${G.load_limit} kN.`;
+}
+
+function render(){
+  const end=ep.frames[ep.frames.length-1][0], s=frameAt(time);
+  draw3d(s); const c=drawTop(s); readouts(s,c);
+  const over=time>=end-1e-6;
+  $("status").textContent=over?"Result: "+ep.outcome:s.engaged.every(Boolean)?"All four hooks on":"Descending";
+  $("status").style.color=over?css(ep.outcome==="caught"?"--ok":"--bad"):"";
+  $("clock").textContent=`${time.toFixed(1)} / ${end.toFixed(1)} s`;
+  $("scrub").value=Math.round(1000*time/end);
+}
+function tick(now){
+  const dt=last===null?0:Math.min(.1,(now-last)/1000); last=now;
+  const end=ep.frames[ep.frames.length-1][0];
+  if(playing){time=Math.min(end,time+dt*speed); if(time>=end){playing=false;$("play").textContent="Replay";}}
+  render(); requestAnimationFrame(tick);
+}
+$("episode").onchange=e=>{ep=DATA.episodes[+e.target.value];time=0;playing=true;$("play").textContent="Pause";};
+$("play").onclick=()=>{const end=ep.frames[ep.frames.length-1][0]; if(time>=end)time=0; playing=!playing||time===0; $("play").textContent=playing?"Pause":"Play";};
+$("speed").onclick=()=>{speed={1:0.25,0.25:2,2:1}[speed]; $("speed").textContent=`Speed ${speed}x`;};
+$("scrub").oninput=e=>{playing=false;$("play").textContent="Play";time=e.target.value/1000*ep.frames[ep.frames.length-1][0];};
+document.querySelectorAll("[data-cam]").forEach(b=>b.onclick=()=>{cam={...CAMS[b.dataset.cam]};document.querySelectorAll("[data-cam]").forEach(x=>x.setAttribute("aria-pressed",x===b));});
+const view=$("view"); let drag=null;
+view.onpointerdown=e=>{drag=[e.clientX,e.clientY];view.setPointerCapture(e.pointerId);};
+view.onpointerup=view.onpointercancel=()=>drag=null;
+view.onpointermove=e=>{if(!drag)return; cam.az+=(e.clientX-drag[0])*.008; cam.el=Math.max(-.1,Math.min(1.5,cam.el+(e.clientY-drag[1])*.008)); drag=[e.clientX,e.clientY];};
+view.addEventListener("wheel",e=>{e.preventDefault();cam.dist=Math.max(25,Math.min(300,cam.dist*Math.exp(e.deltaY*.001)));},{passive:false});
+view.onkeydown=e=>{const k={ArrowLeft:[-.1,0],ArrowRight:[.1,0],ArrowUp:[0,.08],ArrowDown:[0,-.08]}[e.key]; if(k){e.preventDefault();cam.az+=k[0];cam.el=Math.max(-.1,Math.min(1.5,cam.el+k[1]));}};
+requestAnimationFrame(tick);
+</script>

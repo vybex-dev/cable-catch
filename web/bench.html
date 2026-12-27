@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CableCatch browser speed check</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}pre{white-space:pre-wrap}</style>
+<h1>Browser speed check</h1>
+<p>Runs one environment in Pyodide inside a Web Worker and compares it with the
+native run saved by <code>python -m eval.bench</code>.</p>
+<pre id="out">Starting</pre>
+<script type="module">
+const TARGET = 2.0;        // times real time, spec Part 2
+const TOLERANCE = 1e-6;    // largest allowed difference in any state value
+const out = document.getElementById("out");
+const params = new URLSearchParams(location.search);
+const base = new URL(params.get("base") || "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/", location.href).href;
+const worker = new Worker("bench_worker.js", { type: "module" });
+
+worker.onerror = (e) => { out.textContent = "Worker failed: " + e.message; document.title = "failed"; };
+worker.onmessage = async ({ data }) => {
+  if (data.status) { out.textContent = data.status; return; }
+  if (data.error) { out.textContent = "Failed: " + data.error; document.title = "failed"; return; }
+  const r = data.result;
+  const lines = [
+    `Python ${r.python}, NumPy ${r.numpy}`,
+    `Speed: ${r.real_time_factor.toFixed(1)}x real time (target ${TARGET}x): ${r.real_time_factor >= TARGET ? "PASS" : "FAIL"}`,
+  ];
+  const response = await fetch("bench_reference.json", { cache: "no-store" });
+  if (!response.ok) {
+    lines.push("No native reference. Run: uv run python -m eval.bench");
+  } else {
+    const ref = await response.json();
+    let worst = 0;
+    ref.forEach((row, i) => row.forEach((v, j) => {
+      const other = r.trajectory[i]?.[j];
+      worst = Math.max(worst, other === undefined ? Infinity : Math.abs(v - other));
+    }));
+    const same = ref.length === r.trajectory.length && worst <= TOLERANCE;
+    lines.push(`Difference from native over ${ref.length} control steps: ${worst.toExponential(1)} (limit ${TOLERANCE}): ${same ? "PASS" : "FAIL"}`);
+  }
+  out.textContent = lines.join("\n");
+  document.title = "done";
+};
+worker.postMessage({ base });
+</script>

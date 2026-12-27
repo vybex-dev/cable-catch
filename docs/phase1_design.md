@@ -1,6 +1,7 @@
-# Phase 1 design: physics core (awaiting approval)
+# Phase 1 design: physics core
 
-Assumes the three fixes proposed in [log.md](log.md).
+Approved and built on 2026-12-27, with the three fixes in [log.md](log.md).
+This page describes the code as built. `configs/physics.toml` has every value.
 
 ## State (first axis is the environment, N)
 
@@ -32,8 +33,9 @@ With `c` the point where the booster axis crosses the cable plane,
 2. Move the cables: apply acceleration, then speed and travel limits.
 3. Autopilot sets thrust and gimbal from the state at `t`.
 4. Sum gravity, thrust, drag, hook contact and body contact at `t`.
-5. Integrate with a constant-acceleration update (exact in free fall), then
-   normalise the quaternion and burn fuel.
+5. Integrate drift, kick, drift: forces are evaluated at the half step. It is
+   exact for constant acceleration and does not pump energy into undamped motion.
+   Then burn fuel.
 6. Detect hook crossings between `t` and `t + dt`.
 7. Check end conditions.
 
@@ -41,8 +43,10 @@ With `c` the point where the booster axis crosses the cable plane,
 
 Take each hook tip's height above the cable plane, in the deck frame, at both
 ends of the step. A sign change from above to below is a crossing. Interpolate
-to the crossing instant, then test `body radius ≤ d_i ≤ n_i·(tip − c)`. This is
-the spec's window, and it handles tilt and roll without a separate formula.
+to the crossing instant, then test `d_i ≤ n_i·(tip − c)`, which is the same as
+`cable_pos[i] ≤ n_i·tip`. It handles tilt and roll without a separate formula.
+The window's lower edge is left to body contact: a cable touching the hull by
+less than the penetration limit still has the hook outboard of it.
 
 - Pass: engaged. Fail: miss, and the attempt ends.
 - An engaged hook is released if the cable moves outboard of its tip.
@@ -55,11 +59,22 @@ the spec's window, and it handles tilt and roll without a separate formula.
 - **Body:** penalty on `radius − d_i`, pushing the booster away from the cable,
   only while the booster spans the cable plane.
 
+## End conditions
+
+| Outcome | When |
+| --- | --- |
+| Body strike | Body penetration over 0.1 m |
+| Miss | A hook passes the plane outside its cable, or a loaded hook slips off |
+| Overload | Any hook over 300 kN |
+| Caught | Four hooks on, under 0.2 m/s and 5°, held for 0.5 s |
+| Not settled | Still not caught 5 s after the last new hook contact |
+
 ## Values the spec does not give (assumptions)
 
 | Value | Assumed |
 | --- | --- |
 | Centre of mass above base | 15 m (below the hooks, so it hangs stably) |
+| Dry mass, initial fuel | 48 t, 4.2 t (about 50 t at capture) |
 | Inertia | Solid cylinder |
 | Thrust range, gimbal limit | 200 to 900 kN, ±5° |
 | Specific impulse | 300 s |
@@ -70,14 +85,7 @@ the spec's window, and it handles tilt and roll without a separate formula.
 | Aim error (standard deviation), small / large | 0.3 m / 1.5 m |
 | Roll error, small / large | ±5° / ±20° |
 
-## Build order and checks
-
-Quaternions, rigid body (free fall), thrust (hover), autopilot, cables (limits),
-contact (static hang, energy), batching (matches single runs), 3D replay view,
-then Pyodide. Also tested: symmetry, same seed, half time step.
-
 ## The speed gate
 
-Both targets are for the M2. Timings from the cloud workspace only indicate
-whether we are close, so the Phase 1 gate closes when you run the benchmark
-script on your Mac.
+Both targets are for the M2. The Phase 1 gate closes when the two checks in the
+README pass on the Mac.

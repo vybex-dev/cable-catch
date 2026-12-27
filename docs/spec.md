@@ -1,6 +1,9 @@
 # CableCatch: PRD, TRD and Build Specs
 
-Draft v0.1 · 27 December 2026 · “CableCatch” is a working name
+Draft v0.2 · 27 December 2026 · “CableCatch” is a working name
+
+v0.2 changes: cable plane 45 m, engine cut-off 0.1 m, hook overload is a failure.
+Reasons are in [log.md](log.md).
 
 ## How to read this
 
@@ -161,7 +164,7 @@ Stage 1 is the gate. If browser physics is too slow, we first optimise the singl
 | Booster mass at capture | 50 t |
 | Booster length, radius | 40 m, 2.5 m |
 | Hooks | 4, at 90° spacing, tips 3.5 m from axis, 38 m above base |
-| Cable plane height above deck | 30 m |
+| Cable plane height above deck | 45 m |
 | Cable travel from centre | 1 to 12 m, each on its own side |
 | Cable top speed, acceleration | 3 m/s, 3 m/s² |
 | Vertical stiffness per hook | 250 kN/m |
@@ -177,7 +180,8 @@ At rest each hook carries about 123 kN, so the cable deflects about 0.49 m.
 - Forces: gravity, gimballed thrust, aerodynamic drag, cable contact.
 - A simple autopilot follows a descent speed profile and steers toward an aim point with random error.
 - The autopilot does not follow ship motion. That is the cables’ job.
-- Engine cuts off about 0.5 m above the cable plane.
+- Engine cuts off about 0.1 m above the cable plane, measured to the moving plane.
+- A hook load above the load limit ends the attempt as a failure.
 
 ### Cables and the catch rule
 
@@ -241,7 +245,7 @@ Four numbers in \[-1, 1\], one per cable, read as acceleration commands. The sim
 | Progress of each cable toward the middle of its window | Potential-based shaping | 1.0 |
 | Each hook engaged (removed if it slips) | Event | +1 |
 | All four caught and settled | End | +10 |
-| Body strike or miss | End | -10 |
+| Body strike, miss or hook overload | End | -10 |
 | Peak hook load above 80% of limit | Per step | -0.1, scaled by excess |
 | Change in action | Per step | -0.01 |
 

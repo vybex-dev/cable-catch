@@ -1,7 +1,6 @@
 # Physics parameters shared by training and the browser demo.
-# SI units. Values are the design assumptions in docs/spec.md, Part 3.
-# Known conflicts with these values are listed in docs/log.md. They are
-# unchanged here until a fix is approved.
+# SI units. Values are design assumptions from docs/spec.md, Part 3.
+# Lines marked (assumed) are values the spec does not give.
 
 [time]
 physics_rate_hz = 200
@@ -9,31 +8,73 @@ control_rate_hz = 20
 
 [world]
 gravity = 9.81                  # m/s^2
+air_density = 1.225             # kg/m^3 (assumed)
 
 [booster]
 mass_at_capture = 50000.0       # kg
+dry_mass = 48000.0              # kg (assumed)
+initial_fuel = 4200.0           # kg (assumed), leaves about 50 t at capture
 length = 40.0                   # m
 radius = 2.5                    # m
+com_height = 15.0               # m, centre of mass above base (assumed)
 hook_count = 4
 hook_spacing_deg = 90.0
 hook_tip_radius = 3.5           # m, from booster axis
 hook_height = 38.0              # m, above booster base
-engine_cutoff_height = 0.5      # m, above the cable plane
+engine_cutoff_height = 0.1      # m, above the moving cable plane
+thrust_min = 200000.0           # N (assumed)
+thrust_max = 900000.0           # N (assumed)
+gimbal_limit_deg = 5.0          # (assumed)
+specific_impulse = 300.0        # s (assumed)
+drag_coefficient = 1.0          # (assumed)
+side_area = 200.0               # m^2 (assumed)
+end_area = 19.6                 # m^2 (assumed)
 
 [cables]
-plane_height = 30.0             # m, above deck
+plane_height = 45.0             # m, above deck
 travel_min = 1.0                # m, from centre, each on its own side
 travel_max = 12.0               # m
 max_speed = 3.0                 # m/s
 max_accel = 3.0                 # m/s^2
+start_position = 6.0            # m (assumed)
 
 [contact]
 vertical_stiffness = 250000.0   # N/m per hook
 damping = 67000.0               # N s/m per hook
-hook_load_limit = 300000.0      # N per hook
+hook_load_limit = 300000.0      # N per hook; above this the attempt fails
 touchdown_speed_min = 1.5       # m/s, vertical, at hook contact
 touchdown_speed_max = 3.0       # m/s
 body_penetration_limit = 0.1    # m
+body_stiffness = 1.0e6          # N/m (assumed)
+friction_coefficient = 0.3      # sideways, hook on cable (assumed)
+friction_smoothing_speed = 0.1  # m/s, keeps friction smooth near zero (assumed)
+
+[catch]
+settle_speed = 0.2              # m/s, relative to the frame
+settle_tilt_deg = 5.0
+settle_timeout = 5.0            # s after the last new hook contact
+settle_dwell = 0.5              # s the limits must hold (assumed)
+
+[autopilot]                     # all assumed
+start_height = 60.0             # m, hooks above the resting cable plane
+decel = 0.5                     # m/s^2, planned descent deceleration
+final_speed_min = 1.0           # m/s, planned speed at the cable plane
+final_speed_max = 2.5
+vertical_gain = 1.5             # 1/s
+position_frequency = 0.5        # rad/s
+position_damping = 1.0
+attitude_frequency = 2.5        # rad/s
+attitude_damping = 1.0
+tilt_limit_deg = 4.0
+
+[scenario]                      # all assumed
+aim_error_small = 0.3           # m, standard deviation per axis
+aim_error_large = 1.5
+roll_error_small_deg = 5.0      # uniform, plus or minus
+roll_error_large_deg = 20.0
+initial_offset_std = 1.0        # m, per axis, from the aim point
+initial_speed_std = 0.2         # m/s, per axis
+initial_tilt_std_deg = 0.5
 
 [sensors]
 delay_min = 0.0                 # s
