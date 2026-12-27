@@ -53,20 +53,37 @@ class SensorModel:
         self.dropout_prob = s["dropout_prob"]
 
         self.delay_steps = np.zeros(n, dtype=int)
+        self.env_noise = np.full(n, bool(noise_enabled), dtype=bool)
+        self.env_delay = np.full(n, bool(delay_enabled), dtype=bool)
+        self.env_dropout = np.full(n, bool(dropout_enabled), dtype=bool)
         self.buffer = np.zeros((n, self.max_steps + 1, NUM_SENSED))
         self.last_valid = np.zeros((n, NUM_SENSED))
         self.initialized = np.zeros(n, dtype=bool)
         self.reset(np.ones(n, dtype=bool))
 
-    def reset(self, mask: np.ndarray):
+    def reset(
+        self,
+        mask: np.ndarray,
+        noise_enabled: np.ndarray | bool | None = None,
+        delay_enabled: np.ndarray | bool | None = None,
+        dropout_enabled: np.ndarray | bool | None = None,
+    ):
         """Reset sensor delay and buffers for environments where `mask` is True."""
         count = int(np.sum(mask))
         if count == 0:
             return
+        if noise_enabled is not None:
+            self.env_noise[mask] = np.broadcast_to(np.asarray(noise_enabled, dtype=bool), (count,))
+        if delay_enabled is not None:
+            self.env_delay[mask] = np.broadcast_to(np.asarray(delay_enabled, dtype=bool), (count,))
+        if dropout_enabled is not None:
+            self.env_dropout[mask] = np.broadcast_to(np.asarray(dropout_enabled, dtype=bool), (count,))
+
         if self.delay_enabled and self.max_steps > self.min_steps:
-            self.delay_steps[mask] = self.rng.integers(self.min_steps, self.max_steps + 1, size=count)
+            sampled = self.rng.integers(self.min_steps, self.max_steps + 1, size=count)
+            self.delay_steps[mask] = np.where(self.env_delay[mask], sampled, 0)
         elif self.delay_enabled:
-            self.delay_steps[mask] = self.min_steps
+            self.delay_steps[mask] = np.where(self.env_delay[mask], self.min_steps, 0)
         else:
             self.delay_steps[mask] = 0
         self.buffer[mask] = 0.0
@@ -94,10 +111,11 @@ class SensorModel:
         idx = np.flatnonzero(mask)
         reading = np.zeros_like(truth)
         reading[idx] = self.buffer[idx, self.delay_steps[idx]]
-        if self.noise_enabled:
-            reading[idx] += self.rng.normal(0.0, self.stds, size=(idx.size, NUM_SENSED))
-        if self.dropout_enabled:
-            dropped = self.rng.random(idx.size) < self.dropout_prob
+        if self.noise_enabled and self.env_noise[idx].any():
+            noise = self.rng.normal(0.0, self.stds, size=(idx.size, NUM_SENSED))
+            reading[idx] += noise * self.env_noise[idx, None]
+        if self.dropout_enabled and self.env_dropout[idx].any():
+            dropped = (self.rng.random(idx.size) < self.dropout_prob) & self.env_dropout[idx]
             reading[idx] = np.where(dropped[:, None], self.last_valid[idx], reading[idx])
             self.last_valid[idx] = np.where(dropped[:, None], self.last_valid[idx], reading[idx])
         else:
@@ -125,12 +143,18 @@ class FaultModel:
         dt_ctrl = 1.0 / cfg["time"]["control_rate_hz"]
         self.lag_alpha = 1.0 - np.exp(-dt_ctrl / f["lag_time"]) if f["lag_time"] > 0.0 else 1.0
 
+        self.env_enabled = np.full(n, bool(enabled), dtype=bool)
         self.fault_type = np.zeros((n, 4), dtype=int)
         self.speed_scale = np.ones((n, 4))
         self.lag_state = np.zeros((n, 4))
         self.reset(np.ones(n, dtype=bool))
 
-    def reset(self, mask: np.ndarray, fixed_fault: tuple[int, int] | None = None):
+    def reset(
+        self,
+        mask: np.ndarray,
+        fixed_fault: tuple[int, int] | None = None,
+        enabled: np.ndarray | bool | None = None,
+    ):
         """Assign faults for environments where `mask` is True.
 
         fixed_fault, if given, is (cable_index, fault_type).
@@ -138,19 +162,25 @@ class FaultModel:
         count = int(np.sum(mask))
         if count == 0:
             return
+        if enabled is not None:
+            self.env_enabled[mask] = np.broadcast_to(np.asarray(enabled, dtype=bool), (count,))
         self.fault_type[mask] = FAULT_NONE
         self.speed_scale[mask] = 1.0
         self.lag_state[mask] = 0.0
         if not self.enabled:
             return
 
-        indices = np.flatnonzero(mask)
+        active_mask = mask & self.env_enabled
+        active_count = int(np.sum(active_mask))
+        if active_count == 0:
+            return
+        indices = np.flatnonzero(active_mask)
         if fixed_fault is not None:
-            cables = np.full(count, fixed_fault[0], dtype=int)
-            types = np.full(count, fixed_fault[1], dtype=int)
+            cables = np.full(active_count, fixed_fault[0], dtype=int)
+            types = np.full(active_count, fixed_fault[1], dtype=int)
         else:
-            cables = self.rng.integers(0, 4, size=count)
-            types = self.rng.integers(1, 4, size=count)
+            cables = self.rng.integers(0, 4, size=active_count)
+            types = self.rng.integers(1, 4, size=active_count)
 
         self.fault_type[indices, cables] = types
         self.speed_scale[indices[types == FAULT_REDUCED_SPEED], cables[types == FAULT_REDUCED_SPEED]] = (
@@ -160,7 +190,7 @@ class FaultModel:
 
     def apply(self, action: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return (filtered_action (N, 4), speed_scale (N, 4))."""
-        if not self.enabled:
+        if not self.enabled or not self.env_enabled.any():
             return action, self.speed_scale
         clipped = np.clip(action, -1.0, 1.0)
         self.lag_state = (1.0 - self.lag_alpha) * self.lag_state + self.lag_alpha * clipped

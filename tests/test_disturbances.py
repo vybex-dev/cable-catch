@@ -114,3 +114,21 @@ def test_motor_faults_reduce_speed_add_lag_and_jam(cfg):
     # Env 2, cable 2: jammed in place.
     assert pos[2, 2] == 6.0
     assert vel[2, 2] == 0.0
+
+
+def test_zero_amplitude_skip_matches_still_and_zero_wind(cfg):
+    rng = np.random.default_rng(10)
+    wave = deck.WaveDeck(4, rng, cfg, heave=1.0, roll_deg=2.5, pitch_deg=1.5)
+    mask = np.ones(4, dtype=bool)
+    wave.reset(mask, heave=0.0, roll_deg=0.0, pitch_deg=0.0)
+    t = np.array([0.0, 2.5, 5.0, 7.5])
+    pose_wave = wave(t)
+    pose_still = deck.still(t)
+    np.testing.assert_array_equal(pose_wave.pos, pose_still.pos)
+    np.testing.assert_array_equal(pose_wave.quat, pose_still.quat)
+    np.testing.assert_array_equal(pose_wave.vel, pose_still.vel)
+    np.testing.assert_array_equal(pose_wave.omega, pose_still.omega)
+
+    wf = wind.WindField(4, np.random.default_rng(11), cfg, mean_speed=12.0, enabled=True, gusts_enabled=True)
+    wf.reset(mask, mean_speed=0.0)
+    np.testing.assert_array_equal(wf.step(0.05), 0.0)

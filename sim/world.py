@@ -45,8 +45,10 @@ class Simulator:
         was_free = ~state.engaged.any(axis=1)
         wind = np.zeros((n, 3)) if wind is None else wind
 
+        total_speed_scale = state.cable_speed_scale[:, None] * cable_speed_scale
         cable_pos, cable_vel = cables.step(
-            state.cable_pos, state.cable_vel, action, dt, cfg, speed_scale=cable_speed_scale
+            state.cable_pos, state.cable_vel, action, dt, cfg,
+            speed_scale=total_speed_scale, accel_scale=state.cable_accel_scale[:, None],
         )
 
         rot = quat.to_matrix(state.quat)
@@ -57,7 +59,7 @@ class Simulator:
         lowest = tips0[:, :, 2].min(axis=1) - cfg["cables"]["plane_height"]
         engine_on = state.engine_on & (lowest > b["engine_cutoff_height"]) & (state.fuel > 0.0)
 
-        mass = b["dry_mass"] + state.fuel
+        mass = state.mass_scale * b["dry_mass"] + state.fuel
         moments = booster.inertia(mass, b["radius"], b["length"])
         if command is None:
             command = autopilot.command(state, mass, moments, rot, cfg)
@@ -77,12 +79,16 @@ class Simulator:
         hook_force, hook_arm, load, _ = contact.hook_forces(
             pos_half, state.vel, omega_world, rot_half, self.offsets,
             cable_half, cable_vel_half, state.engaged, pose, deck_rot, cfg,
+            stiffness_scale=state.stiffness_scale[:, None],
+            damping_scale=state.damping_scale[:, None],
         )
         body_force, body_arm, penetration = contact.body_contact(
             pos_half, rot_half, cable_half, pose, deck_rot, cfg
         )
         thrust_force, thrust_torque = booster.thrust_wrench(thrust, command[1], rot_half, b["com_height"])
-        drag_force, drag_torque = booster.drag_wrench(state.vel, wind, rot_half, cfg)
+        drag_force, drag_torque = booster.drag_wrench(
+            state.vel, wind, rot_half, cfg, drag_scale=state.drag_scale
+        )
 
         force = thrust_force + drag_force + hook_force.sum(axis=1) + body_force.sum(axis=1)
         force[:, 2] -= mass * g

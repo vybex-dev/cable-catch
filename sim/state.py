@@ -36,6 +36,12 @@ class State:
     # Set at reset, then constant.
     aim: np.ndarray            # (N, 2) world x, y the autopilot steers to
     final_speed: np.ndarray    # (N,) m/s planned at the cable plane
+    mass_scale: np.ndarray     # (N,) multiplier on booster dry mass and initial fuel
+    drag_scale: np.ndarray     # (N,) multiplier on aerodynamic drag
+    stiffness_scale: np.ndarray     # (N,) multiplier on hook contact stiffness
+    damping_scale: np.ndarray       # (N,) multiplier on hook contact damping
+    cable_speed_scale: np.ndarray   # (N,) multiplier on cable max speed
+    cable_accel_scale: np.ndarray   # (N,) multiplier on cable max accel
 
     @property
     def num_envs(self) -> int:

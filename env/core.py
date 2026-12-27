@@ -6,10 +6,12 @@ import numpy as np
 
 from sim import deck as deck_module, quat, scenarios, sensors, wind as wind_module
 from sim.config import load_config
+from sim.sensors import FAULT_EXTRA_LAG, FAULT_JAMMED
 from sim.state import BODY_STRIKE, CAUGHT, MISS, NOT_SETTLED, OUTWARD, OVERLOAD, RUNNING, State
 
 OBS_DIM = 35
 ACT_DIM = 4
+PRIVILEGED_EXTRA_DIM = 49  # true_sensed_19 (19) + hidden settings & randomized physics (30)
 
 # Slices inside a single 35-value observation frame.
 SLICE_REL_POS = slice(0, 3)
@@ -46,6 +48,13 @@ def condition_kwargs(condition: str) -> dict:
             gusts_enabled=True, noise_enabled=True, delay_enabled=True,
             dropout_enabled=True, faults_enabled=True,
         )
+    if condition in ("moderate_perturbed", "rough_perturbed"):
+        base = condition.removesuffix("_perturbed")
+        return dict(
+            preset=base, large_error=True, ship_motion=True, wind_enabled=True,
+            gusts_enabled=True, noise_enabled=True, delay_enabled=True,
+            dropout_enabled=False, faults_enabled=False, randomize_physics=True,
+        )
     raise ValueError(f"unknown condition: {condition!r}")
 
 
@@ -69,6 +78,8 @@ class CableCatchVecEnv:
         faults_enabled: bool = False,
         history_len: int = 1,
         shaping_enabled: bool = True,
+        privileged_critic: bool = False,
+        randomize_physics: bool = False,
         auto_reset: bool = True,
     ):
         self.num_envs = num_envs
@@ -83,7 +94,11 @@ class CableCatchVecEnv:
         self.gusts_enabled = gusts_enabled
         self.history_len = max(int(history_len), 1)
         self.shaping_enabled = shaping_enabled
+        self.privileged_critic = privileged_critic
+        self.randomize_physics = randomize_physics
         self.auto_reset = auto_reset
+
+        self.critic_obs_dim = OBS_DIM * self.history_len + (PRIVILEGED_EXTRA_DIM if privileged_critic else 0)
 
         self.deck = deck_module.make_deck(num_envs, self.rng, self.cfg, self.preset, enabled=ship_motion)
         self.sim = self._make_simulator()
@@ -198,18 +213,80 @@ class CableCatchVecEnv:
         rel = np.einsum("nij,ni->nj", deck_rot, hook_world - pose.pos)
         return np.linalg.norm(rel[:, :2], axis=1)
 
-    def _reset_subset(self, mask: np.ndarray):
-        """Reset environments where `mask` is True."""
+    def _assemble_critic_obs(
+        self,
+        state: State,
+        actor_obs: np.ndarray,
+        true_19: np.ndarray,
+    ) -> np.ndarray:
+        """Combine actor obs history with true noise-free state, hidden settings, and randomized physics."""
+        b = self.cfg["booster"]
+        mass = (state.mass_scale * b["dry_mass"] + state.fuel)[:, None]
+        delay_s = (self.sensors.delay_steps * self.dt_ctrl)[:, None]
+        dropout_p = np.where(
+            self.sensors.env_dropout & self.sensors.dropout_enabled,
+            self.sensors.dropout_prob,
+            0.0,
+        )[:, None]
+        lag_flags = (self.faults.fault_type == FAULT_EXTRA_LAG).astype(np.float32)
+        jam_flags = (self.faults.fault_type == FAULT_JAMMED).astype(np.float32)
+        return np.concatenate(
+            [
+                actor_obs,
+                true_19.astype(np.float32),
+                self.wind.current().astype(np.float32),
+                self.wind.mean[:, :2].astype(np.float32),
+                mass.astype(np.float32),
+                state.aim.astype(np.float32),
+                state.final_speed[:, None].astype(np.float32),
+                state.engine_on[:, None].astype(np.float32),
+                delay_s.astype(np.float32),
+                dropout_p.astype(np.float32),
+                self.faults.speed_scale.astype(np.float32),
+                lag_flags,
+                jam_flags,
+                state.mass_scale[:, None].astype(np.float32),
+                state.drag_scale[:, None].astype(np.float32),
+                state.stiffness_scale[:, None].astype(np.float32),
+                state.damping_scale[:, None].astype(np.float32),
+                state.cable_speed_scale[:, None].astype(np.float32),
+                state.cable_accel_scale[:, None].astype(np.float32),
+            ],
+            axis=1,
+        ).astype(np.float32)
+
+    def _reset_subset(
+        self,
+        mask: np.ndarray,
+        large_error: np.ndarray | bool | None = None,
+        randomize_physics: np.ndarray | bool | None = None,
+        heave: np.ndarray | float | None = None,
+        roll_deg: np.ndarray | float | None = None,
+        pitch_deg: np.ndarray | float | None = None,
+        mean_wind: np.ndarray | float | None = None,
+        noise_enabled: np.ndarray | bool | None = None,
+        delay_enabled: np.ndarray | bool | None = None,
+        dropout_enabled: np.ndarray | bool | None = None,
+        faults_enabled: np.ndarray | bool | None = None,
+    ):
+        """Reset environments where `mask` is True, with optional per-env overrides."""
         count = int(np.sum(mask))
         if count == 0:
             return
         if hasattr(self.deck, "reset"):
-            self.deck.reset(mask)
-        self.wind.reset(mask)
-        self.sensors.reset(mask)
-        self.faults.reset(mask)
+            self.deck.reset(mask, heave=heave, roll_deg=roll_deg, pitch_deg=pitch_deg)
+        self.wind.reset(mask, mean_speed=mean_wind)
+        self.sensors.reset(
+            mask,
+            noise_enabled=noise_enabled,
+            delay_enabled=delay_enabled,
+            dropout_enabled=dropout_enabled,
+        )
+        self.faults.reset(mask, enabled=faults_enabled)
 
-        fresh = scenarios.sample(self.cfg, self.rng, count, large_error=self.large_error)
+        le = self.large_error if large_error is None else large_error
+        rp = self.randomize_physics if randomize_physics is None else randomize_physics
+        fresh = scenarios.sample(self.cfg, self.rng, count, large_error=le, randomize_physics=rp)
         if self.state is None:
             self.state = fresh
         else:
@@ -227,6 +304,17 @@ class CableCatchVecEnv:
         phi = self._potential(self.state)
         self.prev_potential[mask] = phi[mask]
 
+    def reset_envs(self, mask: np.ndarray, **overrides) -> tuple[np.ndarray, np.ndarray | None]:
+        """Reset a masked subset of envs and refresh their observations (and critic_obs if enabled)."""
+        self._reset_subset(mask, **overrides)
+        reset_true_19 = self._true_sensed_19(self.state)
+        reset_sensed = self.sensors.observe(reset_true_19, mask=mask)
+        reset_frame = self._assemble_obs(self.state, reset_sensed)
+        self.obs_history[mask] = reset_frame[mask, None, :]
+        obs = self.obs_history.reshape(self.num_envs, -1).copy()
+        critic_obs = self._assemble_critic_obs(self.state, obs, reset_true_19) if self.privileged_critic else None
+        return obs, critic_obs
+
     def reset(self, seed: int | None = None) -> tuple[np.ndarray, dict]:
         if seed is not None:
             self.rng = np.random.default_rng(seed)
@@ -243,10 +331,15 @@ class CableCatchVecEnv:
 
         mask = np.ones(self.num_envs, dtype=bool)
         self._reset_subset(mask)
-        sensed = self.sensors.observe(self._true_sensed_19(self.state))
+        true_19 = self._true_sensed_19(self.state)
+        sensed = self.sensors.observe(true_19)
         frame = self._assemble_obs(self.state, sensed)
         self.obs_history[:] = frame[:, None, :]
-        return self.obs_history.reshape(self.num_envs, -1).copy(), {"state": self.state}
+        obs = self.obs_history.reshape(self.num_envs, -1).copy()
+        info = {"state": self.state}
+        if self.privileged_critic:
+            info["critic_obs"] = self._assemble_critic_obs(self.state, obs, true_19)
+        return obs, info
 
     def step(self, action: np.ndarray):
         """Advance all environments by one control step (50 ms at 20 Hz)."""
@@ -330,21 +423,30 @@ class CableCatchVecEnv:
             "state": self.state,
         }
 
-        sensed = self.sensors.observe(self._true_sensed_19(self.state))
+        true_19 = self._true_sensed_19(self.state)
+        sensed = self.sensors.observe(true_19)
         frame = self._assemble_obs(self.state, sensed)
         if self.history_len > 1:
             self.obs_history[:, :-1, :] = self.obs_history[:, 1:, :]
         self.obs_history[:, -1, :] = frame
 
+        obs = self.obs_history.reshape(self.num_envs, -1).copy()
+        if self.privileged_critic:
+            critic_obs = self._assemble_critic_obs(self.state, obs, true_19)
+
         if self.auto_reset and done.any():
-            info["final_observation"] = self.obs_history.reshape(self.num_envs, -1).copy()
-            self._reset_subset(done)
-            reset_sensed = self.sensors.observe(self._true_sensed_19(self.state), mask=done)
-            reset_frame = self._assemble_obs(self.state, reset_sensed)
-            self.obs_history[done] = reset_frame[done, None, :]
+            info["final_observation"] = obs.copy()
+            if self.privileged_critic:
+                info["final_critic_obs"] = critic_obs.copy()
+            obs, reset_critic = self.reset_envs(done)
+            if self.privileged_critic and reset_critic is not None:
+                critic_obs = reset_critic
+
+        if self.privileged_critic:
+            info["critic_obs"] = critic_obs
 
         return (
-            self.obs_history.reshape(self.num_envs, -1).copy(),
+            obs,
             reward,
             terminated,
             truncated,

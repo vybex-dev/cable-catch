@@ -29,7 +29,10 @@ def outward_component(points_deck):
     return np.sum(points_deck[:, :, :2] * OUTWARD, axis=2)
 
 
-def hook_forces(pos, vel, omega_world, rot, offsets, cable_pos, cable_vel, engaged, deck, deck_rot, cfg):
+def hook_forces(
+    pos, vel, omega_world, rot, offsets, cable_pos, cable_vel, engaged, deck, deck_rot, cfg,
+    stiffness_scale=1.0, damping_scale=1.0,
+):
     """Forces on the four hooks.
 
     Returns (force_world (N, 4, 3), arm_world (N, 4, 3), load (N, 4), depth (N, 4)).
@@ -48,7 +51,9 @@ def hook_forces(pos, vel, omega_world, rot, offsets, cable_pos, cable_vel, engag
     rel[:, :, :2] -= cable_vel[:, :, None] * OUTWARD
 
     depth = plane - tip_deck[:, :, 2]
-    spring = c["vertical_stiffness"] * depth - c["damping"] * rel[:, :, 2]
+    stiff = c["vertical_stiffness"] * stiffness_scale
+    damp = c["damping"] * damping_scale
+    spring = stiff * depth - damp * rel[:, :, 2]
     load = np.where(engaged & (depth > 0.0), np.maximum(spring, 0.0), 0.0)
 
     slip = np.sqrt(np.sum(rel[:, :, :2] ** 2, axis=2) + c["friction_smoothing_speed"] ** 2)

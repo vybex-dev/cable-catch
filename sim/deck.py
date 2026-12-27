@@ -59,9 +59,11 @@ class WaveDeck:
         self.n = n
         self.rng = rng
         self.m = m
+        self.drift_scale = float(ship["drift_scale"])
         self.freqs = freqs  # (M,)
+        self.amp_scale = amp_scale  # (M,)
         # 5 channels: surge(x), sway(y), heave(z), roll(rx), pitch(ry)
-        drift = heave * ship["drift_scale"]
+        drift = heave * self.drift_scale
         targets = np.array([
             drift,
             drift,
@@ -69,26 +71,42 @@ class WaveDeck:
             np.radians(roll_deg),
             np.radians(pitch_deg),
         ])
-        self.amps = targets[:, None] * amp_scale[None, :]  # (5, M)
+        self.amps = np.broadcast_to((targets[:, None] * amp_scale[None, :])[None, :, :], (n, 5, m)).copy()
         # Random phases (N, 5, M) and slight per-env frequency jitter for diversity.
         self.phases = np.zeros((n, 5, m))
         self.omega_grid = np.zeros((n, 5, m))
         self.reset(np.ones(n, dtype=bool))
 
-    def reset(self, mask: np.ndarray):
-        """Sample new random wave phases and frequencies where `mask` is True."""
+    def reset(
+        self,
+        mask: np.ndarray,
+        heave: np.ndarray | float | None = None,
+        roll_deg: np.ndarray | float | None = None,
+        pitch_deg: np.ndarray | float | None = None,
+    ):
+        """Sample new random wave phases and frequencies (and optional amplitudes) where `mask` is True."""
         count = int(np.sum(mask))
         if count == 0:
             return
+        if heave is not None and roll_deg is not None and pitch_deg is not None:
+            h = np.broadcast_to(np.asarray(heave, dtype=np.float64), (count,))
+            r = np.radians(np.broadcast_to(np.asarray(roll_deg, dtype=np.float64), (count,)))
+            p = np.radians(np.broadcast_to(np.asarray(pitch_deg, dtype=np.float64), (count,)))
+            d = h * self.drift_scale
+            targets = np.stack([d, d, h, r, p], axis=1)  # (count, 5)
+            self.amps[mask] = targets[:, :, None] * self.amp_scale[None, None, :]
         self.phases[mask] = self.rng.uniform(0.0, 2.0 * np.pi, size=(count, 5, self.m))
         self.omega_grid[mask] = self.freqs[None, None, :] * self.rng.uniform(0.95, 1.05, size=(count, 5, self.m))
 
     def angles_and_rates(self, t: np.ndarray):
         """Return (pos (N,3), vel (N,3), euler (N,3), euler_rate (N,3)) in world frame."""
+        if not np.any(self.amps):
+            zero = np.zeros((self.n, 3))
+            return zero, zero, zero, zero
         # t: (N,)
         arg = self.omega_grid * t[:, None, None] + self.phases  # (N, 5, M)
-        val = np.sum(self.amps[None, :, :] * np.cos(arg), axis=2)  # (N, 5)
-        rate = np.sum(-self.amps[None, :, :] * self.omega_grid * np.sin(arg), axis=2)  # (N, 5)
+        val = np.sum(self.amps * np.cos(arg), axis=2)  # (N, 5)
+        rate = np.sum(-self.amps * self.omega_grid * np.sin(arg), axis=2)  # (N, 5)
 
         pos = val[:, :3]
         vel = rate[:, :3]
@@ -98,6 +116,8 @@ class WaveDeck:
         return pos, vel, euler, euler_rate
 
     def __call__(self, t: np.ndarray) -> DeckPose:
+        if not np.any(self.amps):
+            return still(t)
         pos, vel, euler, euler_rate = self.angles_and_rates(t)
         # Small-angle roll-then-pitch rotation: R = R_y(pitch) @ R_x(roll).
         qx = quat.from_rotation_vector(np.stack([euler[:, 0], np.zeros(self.n), np.zeros(self.n)], axis=1))

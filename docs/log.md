@@ -148,4 +148,25 @@ with 15% gusts. With extreme ship motion as well it caught 7%.
 
 `sb3` seed 2 broke into catching later (update 60) and was still climbing (`0.5% -> 25.5% -> 70.2%`) when LR decayed to zero at update 75. Inspecting the best (`#702`, `217.1 kN`, settled in `~0.8 s`) and worst (`#351`, extreme `-3.25 m` aim error with `250 ms` delay) replays in `results/phase3_replays.html` showed no physics or reward exploits.
 
+## 2026-12-28: Phase 4, observation normalisation bug and fix
+
+### Symptom
+
+The initial 120-update `main` seed 0 run stalled at curriculum level 1 (`19.8%` level catch rate at update 120, `0.0%` on held-out `moderate` and `rough`) and collapsed on noisy held-out `calm` (`1/1,000` caught, `993` body strikes).
+
+### Cause
+
+- During training, `RunningMeanStd` (`ppo/norm.py`) updated its statistics online starting from curriculum level 0, where ship motion, sensor noise, and sensor delay are all off.
+- The 6 ship observation channels (`ship_6`, indices `13:19` of each 35-dim frame) were identically `0.0` at level 0 and level 1, so their running variance collapsed to `0.0` and `obs_norm.std` hit the `1e-4` floor (`0.00010006` in `results/phase4/checkpoints/main/seed0/final.pt`, with `mean = 0`).
+- Under noisy `calm` evaluation (`ship_angle_noise_std = 0.005`, `ship_pos_noise_std = 0.03`, `ship_rate_noise_std = 0.01`, `ship_vel_noise_std = 0.02`) or any wave motion, dividing those readings by `1e-4` blew up the inputs (e.g. `0.03 / 1e-4 = 300`) and saturated the normalised ship channels at `±clip_obs` (`±10.0`), driving the policy into body strikes.
+- In addition, the earlier 120-update budget decayed both the dense shaping bonus (`dense_decay_frac=0.8`) and learning rate while the policy was still on level 1.
+
+### Fix
+
+- Added `min_obs_std = 1e-2` (persisted as `min_std` in `RunningMeanStd.state_dict()`) and `freeze_obs_norm = True` in `PPOConfig` (`ppo/norm.py`, `ppo/agent.py`).
+- Added `calibrate_obs_norm()` in `train/train_phase4.py` to populate frozen `obs_norm` and `critic_obs_norm` before training using `240` steps of `512` environments sampled uniformly across all curriculum levels `0..5` with `PredictiveController` plus `N(0, 0.5)` action noise, covering ship motion, wind, sensor noise/delay, and faults.
+- Updated `train/train_phase4.py` and `train/curriculum.py` to default to `180` updates, hold the dense shaping bonus (`0.12`) until level 5 or `65%` of total steps (`dense_zero_frac=0.90`), and hold learning rate constant until that decay trigger begins.
+- Verified with `test_calibrated_obs_norm_has_nonzero_std_clips_and_freezes` in `tests/test_phase4.py` and confirmed `sim/scenarios.py` retains the Phase 2/3 RNG draw order so held-out baselines (`results/baselines.json`) match identically.
+
+
 

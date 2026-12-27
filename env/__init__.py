@@ -3,6 +3,7 @@
 from env.core import (
     ACT_DIM,
     OBS_DIM,
+    PRIVILEGED_EXTRA_DIM,
     SLICE_CABLE_POS,
     SLICE_CABLE_VEL,
     SLICE_ENGAGED,
@@ -21,6 +22,7 @@ from env.gym_env import CableCatchEnv
 __all__ = [
     "ACT_DIM",
     "OBS_DIM",
+    "PRIVILEGED_EXTRA_DIM",
     "SLICE_CABLE_POS",
     "SLICE_CABLE_VEL",
     "SLICE_ENGAGED",

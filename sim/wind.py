@@ -17,47 +17,61 @@ class WindField:
     ):
         self.n = n
         self.rng = rng
-        self.mean_speed = mean_speed
-        self.enabled = enabled and mean_speed > 0.0
-        self.gusts_enabled = self.enabled and gusts_enabled
+        self.cfg = cfg
+        self.enabled = bool(enabled)
+        self.gusts_enabled = bool(enabled and gusts_enabled)
+        self.mean_speed = np.full(n, float(mean_speed) if enabled else 0.0)
         self.mean = np.zeros((n, 3))
         self.gust = np.zeros((n, 3))
+        self.tau = np.ones((n, 3))
+        self.sigma = np.zeros((n, 3))
 
         if not self.enabled:
             return
 
-        w = cfg["wind"]
-        # Dryden gust standard deviations and correlation times tau = L / V.
-        v_ref = max(mean_speed, 1.0)
-        tau_h = w["length_scale_horizontal"] / v_ref
-        tau_v = w["length_scale_vertical"] / v_ref
-        self.tau = np.array([tau_h, tau_h, tau_v])
-        self.sigma = np.array([
-            w["gust_intensity"] * mean_speed,
-            w["gust_intensity"] * mean_speed,
-            w["vertical_gust_intensity"] * mean_speed,
-        ])
+        self._update_params(np.ones(n, dtype=bool))
         self.reset(np.ones(n, dtype=bool))
 
-    def reset(self, mask: np.ndarray):
+    def _update_params(self, mask: np.ndarray):
+        w = self.cfg["wind"]
+        spd = self.mean_speed[mask]
+        v_ref = np.maximum(spd, 1.0)
+        tau_h = w["length_scale_horizontal"] / v_ref
+        tau_v = w["length_scale_vertical"] / v_ref
+        self.tau[mask] = np.stack([tau_h, tau_h, tau_v], axis=1)
+        self.sigma[mask] = np.stack(
+            [
+                w["gust_intensity"] * spd,
+                w["gust_intensity"] * spd,
+                w["vertical_gust_intensity"] * spd,
+            ],
+            axis=1,
+        )
+
+    def reset(self, mask: np.ndarray, mean_speed: np.ndarray | float | None = None):
         """Sample new wind directions and initial gusts where `mask` is True."""
         count = int(np.sum(mask))
-        if count == 0 or not self.enabled:
+        if count == 0:
             return
+        if mean_speed is not None:
+            self.mean_speed[mask] = np.broadcast_to(np.asarray(mean_speed, dtype=np.float64), (count,))
+            self._update_params(mask)
+        if not self.enabled:
+            self.mean[mask] = 0.0
+            self.gust[mask] = 0.0
+            return
+        active = self.mean_speed[mask] > 0.0
         angles = self.rng.uniform(0.0, 2.0 * np.pi, count)
-        self.mean[mask] = self.mean_speed * np.stack(
-            [np.cos(angles), np.sin(angles), np.zeros(count)], axis=1
-        )
+        spd = np.where(active, self.mean_speed[mask], 0.0)
+        self.mean[mask] = spd[:, None] * np.stack([np.cos(angles), np.sin(angles), np.zeros(count)], axis=1)
         if self.gusts_enabled:
-            self.gust[mask] = self.rng.normal(0.0, self.sigma, size=(count, 3))
+            self.gust[mask] = self.rng.normal(0.0, 1.0, size=(count, 3)) * self.sigma[mask]
         else:
             self.gust[mask] = 0.0
 
     def step(self, dt: float) -> np.ndarray:
         """Advance gusts by `dt` and return current world-frame wind (N, 3)."""
-        if not self.enabled:
-            return self.mean
-        if not self.gusts_enabled:
+        if not self.enabled or not self.gusts_enabled or not np.any(self.sigma):
             return self.mean
         decay = np.exp(-dt / self.tau)
         noise_scale = self.sigma * np.sqrt(1.0 - decay * decay)

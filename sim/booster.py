@@ -31,15 +31,22 @@ def thrust_wrench(thrust, gimbal, rot, com_height):
     return force_world, torque_body
 
 
-def drag_wrench(vel, wind, rot, cfg):
+def drag_wrench(vel, wind, rot, cfg, drag_scale=1.0):
     """World force and body torque from air drag, applied at mid-length."""
     b = cfg["booster"]
     rel_body = np.einsum("nij,ni->nj", rot, wind - vel)
-    half_rho_cd = 0.5 * cfg["world"]["air_density"] * b["drag_coefficient"]
+    half_rho_cd = 0.5 * cfg["world"]["air_density"] * b["drag_coefficient"] * drag_scale
+    if np.ndim(half_rho_cd) > 0:
+        half_rho_cd = half_rho_cd[:, None]
+        side_coeff = half_rho_cd
+        end_coeff = half_rho_cd[:, 0]
+    else:
+        side_coeff = half_rho_cd
+        end_coeff = half_rho_cd
     force_body = np.empty_like(rel_body)
     side_speed = np.sqrt(rel_body[:, 0] ** 2 + rel_body[:, 1] ** 2)
-    force_body[:, :2] = half_rho_cd * b["side_area"] * side_speed[:, None] * rel_body[:, :2]
-    force_body[:, 2] = half_rho_cd * b["end_area"] * np.abs(rel_body[:, 2]) * rel_body[:, 2]
+    force_body[:, :2] = side_coeff * b["side_area"] * side_speed[:, None] * rel_body[:, :2]
+    force_body[:, 2] = end_coeff * b["end_area"] * np.abs(rel_body[:, 2]) * rel_body[:, 2]
     lever = np.array([0.0, 0.0, 0.5 * b["length"] - b["com_height"]])
     torque_body = quat.cross(np.broadcast_to(lever, force_body.shape), force_body)
     return np.einsum("nij,nj->ni", rot, force_body), torque_body

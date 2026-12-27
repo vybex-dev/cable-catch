@@ -252,7 +252,7 @@ One episode covers the final descent, starting with the hooks about 60 m above t
 | Previous action | 4 |
 | Hook engaged flags | 4 |
 
-That is 35 values, stacked over the last 8 control steps. The critic also gets the true noise-free state and hidden settings such as wind, delay and motor health. The actor never sees these.
+That is 35 values, stacked over the last 8 control steps. The critic also gets the true noise-free state and hidden settings such as wind, delay, motor health and every randomised physics multiplier (mass, drag, stiffness, damping, cable speed and cable acceleration). The actor never sees these.
 
 ### Action
 
@@ -301,7 +301,9 @@ Observations are normalised, and the normalisation statistics are exported with 
 | 4 | Sensor noise and delay |
 | 5 | Motor faults and dropout |
 
-The agent moves up after a 90% catch rate over the last 2,000 episodes. About 20% of episodes keep sampling earlier levels. Physics values such as mass, stiffness and delay are randomised from level 2.
+The agent moves up after a 90% catch rate over the last 2,000 episodes for levels 0–2, and 85% for levels 3 and 4 (because rough ship motion and 0–300 ms sensor delay include harder scenarios where the scripted oracle sits around 94%). About 20% of episodes keep sampling earlier levels. Physics values such as mass, drag, stiffness, damping, cable limits and delay are randomised from level 2.
+
+During training, a decaying safe-clearance dense tracking term (starting at weight 0.12 and decaying linearly to zero before training ends) prevents PPO from collapsing into the 0% miss local optimum observed in Phase 3 while leaving the final policy optimizing the unmodified reward. Early (~5 updates), middle and final checkpoints are saved so the demo shows real improvement.
 
 ## Part 5: Test and evaluation plan
 
@@ -330,13 +332,13 @@ The agent moves up after a 90% catch rate over the last 2,000 episodes. About 20
 2. Hand-written predictive controller, using the same noisy sensors as the AI.
 3. Stable-Baselines3 PPO.
 4. Our PPO.
-5. Oracle, as a reference ceiling.
+5. Oracle, a scripted controller with perfect information used as a reference ceiling (not a proven mathematical upper limit).
 
 ### Protocol
 
 - 1,000 held-out scenarios per condition, identical for every controller.
-- Each preset condition uses large aim error (standard deviation 1.5 m in x and y, roll ±20°), sensor noise and a delay of 0 to 300 ms. Faults are a separate condition.
-- 5 training seeds for the main model, 3 for each ablation.
+- Each preset condition uses large aim error (standard deviation 1.5 m in x and y, roll ±20°), sensor noise and a delay of 0 to 300 ms. Faults and perturbed physics are separate evaluation conditions (perturbed physics tests out-of-nominal mass, drag, contact stiffness/damping and cable limits so the randomisation ablation is meaningful).
+- 5 training seeds for the main model, 3 for each ablation, all trained with the same update budget.
 - Report the mean and 95% confidence interval.
 - Ablations: no observation history, no privileged critic, no curriculum, no randomisation, no shaping.
 - Metrics: catch rate, failure cause, peak load, final offset, settle time, cable effort.
@@ -350,7 +352,7 @@ The agent moves up after a 90% catch rate over the last 2,000 episodes. About 20
 | Rough | 85% or more |
 | Extreme | Reported, no target |
 
-We also aim to beat the predictive controller by 10 points or more in rough conditions with delay. These are guesses, to be revised once the oracle shows what is possible.
+We also aim to beat the predictive controller in rough conditions on the same held-out scenarios, with the 95% confidence interval of the paired difference above zero, and report the fraction of the predictive-to-oracle gap closed. (The earlier "+10 points" guess was retired after Phase 2 showed the predictive controller at 87.6% and the scripted oracle at 94.3% on rough.)
 
 ## Part 6: Roadmap and risks
 

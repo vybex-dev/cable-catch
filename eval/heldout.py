@@ -9,6 +9,8 @@ from env import CableCatchVecEnv, condition_kwargs
 from sim.state import BODY_STRIKE, CAUGHT, MISS, NOT_SETTLED, OUTCOME_NAMES, OVERLOAD, RUNNING
 
 CONDITIONS = ("calm", "moderate", "rough", "extreme", "faults")
+PERTURBED_CONDITIONS = ("moderate_perturbed", "rough_perturbed")
+ALL_CONDITIONS = CONDITIONS + PERTURBED_CONDITIONS
 HELD_OUT_COUNT = 1000
 HELD_OUT_SEEDS = {
     "calm": 100_001,
@@ -16,6 +18,8 @@ HELD_OUT_SEEDS = {
     "rough": 100_003,
     "extreme": 100_004,
     "faults": 100_005,
+    "moderate_perturbed": 100_006,
+    "rough_perturbed": 100_007,
 }
 
 
@@ -115,4 +119,5 @@ def evaluate_controller(
         "mean_final_offset_m": float(np.mean(off_arr)),
         "mean_settle_time_s": float(np.mean(valid_settle)) if valid_settle.size else float("nan"),
         "mean_cable_effort": float(np.mean(effort_arr)),
+        "caught_flags": (out_arr == CAUGHT).astype(np.int8).tolist(),
     }

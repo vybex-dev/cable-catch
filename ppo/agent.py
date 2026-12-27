@@ -36,6 +36,8 @@ class PPOConfig:
     init_log_std: float = 0.0
     clip_vloss: bool = False
     norm_obs: bool = True
+    freeze_obs_norm: bool = False
+    min_obs_std: float = 1e-2
     clip_obs: float = 10.0
     target_kl: float | None = None
     device: str = "cpu"
@@ -78,15 +80,20 @@ class PPOAgent:
         ).to(self.device)
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.cfg.lr, eps=1e-5)
 
-        self.obs_norm = RunningMeanStd(obs_dim, clip=self.cfg.clip_obs) if self.cfg.norm_obs else None
+        self.obs_norm = (
+            RunningMeanStd(obs_dim, clip=self.cfg.clip_obs, min_std=self.cfg.min_obs_std)
+            if self.cfg.norm_obs
+            else None
+        )
         self.critic_obs_norm = (
-            RunningMeanStd(self.critic_obs_dim, clip=self.cfg.clip_obs)
+            RunningMeanStd(self.critic_obs_dim, clip=self.cfg.clip_obs, min_std=self.cfg.min_obs_std)
             if (self.cfg.norm_obs and self.critic_obs_dim != obs_dim)
             else None
         )
 
         self.global_step = 0
         self.update_count = 0
+        self.last_clipped_obs_frac = 0.0
 
     def _norm_obs(self, obs: np.ndarray, update: bool = False) -> np.ndarray:
         if self.obs_norm is None:
@@ -119,6 +126,7 @@ class PPOAgent:
         eval_callback=None,
         eval_every_updates: int = 0,
         log_every_updates: int = 1,
+        lr_fn=None,
     ) -> list[dict]:
         """Train on a batched environment returning `(obs, reward, terminated, truncated, info)`."""
         cfg = self.cfg
@@ -146,7 +154,9 @@ class PPOAgent:
         start_time = time.perf_counter()
 
         for update in range(1, num_updates + 1):
-            if cfg.lr_decay:
+            if lr_fn is not None:
+                lr_now = float(lr_fn(update, num_updates, cfg.lr))
+            elif cfg.lr_decay:
                 frac = 1.0 - (update - 1.0) / num_updates
                 lr_now = frac * cfg.lr
             else:
@@ -156,12 +166,19 @@ class PPOAgent:
 
             buffer.reset()
             self.model.eval()
+            update_norm = not cfg.freeze_obs_norm
+            clipped_obs_count = 0
+            clipped_obs_total = 0
 
             for step in range(cfg.num_steps):
                 self.global_step += cfg.num_envs
-                norm_obs = self._norm_obs(obs, update=True)
+                norm_obs = self._norm_obs(obs, update=update_norm)
+                if self.obs_norm is not None:
+                    clip_val = np.float32(self.obs_norm.clip)
+                    clipped_obs_count += int(np.sum(np.abs(norm_obs) >= clip_val))
+                    clipped_obs_total += norm_obs.size
                 raw_critic = info.get("critic_obs") if isinstance(info, dict) else None
-                norm_critic = self._norm_critic_obs(raw_critic, norm_obs, update=True)
+                norm_critic = self._norm_critic_obs(raw_critic, norm_obs, update=update_norm)
 
                 obs_t = torch.as_tensor(norm_obs, dtype=torch.float32, device=self.device)
                 c_obs_t = torch.as_tensor(norm_critic, dtype=torch.float32, device=self.device)
@@ -224,6 +241,8 @@ class PPOAgent:
             metrics = self._update_from_buffer(buffer)
             self.update_count += 1
 
+            clipped_obs_frac = clipped_obs_count / max(clipped_obs_total, 1) if self.obs_norm is not None else 0.0
+            self.last_clipped_obs_frac = float(clipped_obs_frac)
             sps = self.global_step / max(time.perf_counter() - start_time, 1e-6)
             metrics.update(
                 {
@@ -231,17 +250,20 @@ class PPOAgent:
                     "global_step": self.global_step,
                     "learning_rate": lr_now,
                     "sps": float(sps),
+                    "clipped_obs_frac": float(clipped_obs_frac),
                     "ep_rew_mean": float(np.mean(recent_returns)) if recent_returns else float("nan"),
                     "ep_len_mean": float(np.mean(recent_lengths)) if recent_lengths else float("nan"),
                     "train_catch_rate": float(np.mean(recent_catches)) if recent_catches else float("nan"),
                 }
             )
 
+            should_stop = False
             if eval_callback is not None and eval_every_updates > 0 and (
                 update % eval_every_updates == 0 or update == num_updates
             ):
                 eval_metrics = eval_callback(self, update, self.global_step)
                 if eval_metrics:
+                    should_stop = bool(eval_metrics.pop("_stop", False))
                     metrics.update(eval_metrics)
                     if writer is not None:
                         for k, v in eval_metrics.items():
@@ -253,6 +275,7 @@ class PPOAgent:
             if writer is not None and (update % log_every_updates == 0 or update == num_updates):
                 writer.add_scalar("charts/learning_rate", lr_now, self.global_step)
                 writer.add_scalar("charts/SPS", sps, self.global_step)
+                writer.add_scalar("rollout/clipped_obs_frac", metrics["clipped_obs_frac"], self.global_step)
                 writer.add_scalar("losses/value_loss", metrics["value_loss"], self.global_step)
                 writer.add_scalar("losses/policy_loss", metrics["policy_loss"], self.global_step)
                 writer.add_scalar("losses/entropy", metrics["entropy"], self.global_step)
@@ -264,6 +287,9 @@ class PPOAgent:
                     writer.add_scalar("rollout/ep_len_mean", metrics["ep_len_mean"], self.global_step)
                 if not np.isnan(metrics["train_catch_rate"]):
                     writer.add_scalar("rollout/catch_rate", metrics["train_catch_rate"], self.global_step)
+
+            if should_stop:
+                break
 
         if writer is not None:
             writer.close()

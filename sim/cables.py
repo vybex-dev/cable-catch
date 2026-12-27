@@ -3,10 +3,10 @@
 import numpy as np
 
 
-def step(pos, vel, action, dt, cfg, speed_scale=1.0):
+def step(pos, vel, action, dt, cfg, speed_scale=1.0, accel_scale=1.0):
     """Apply acceleration commands in [-1, 1] with speed, travel and spacing limits."""
     c = cfg["cables"]
-    accel = np.clip(action, -1.0, 1.0) * c["max_accel"]
+    accel = np.clip(action, -1.0, 1.0) * (c["max_accel"] * accel_scale)
     max_speed = c["max_speed"] * speed_scale
     new_vel = np.clip(vel + accel * dt, -max_speed, max_speed)
     new_pos = pos + 0.5 * (vel + new_vel) * dt

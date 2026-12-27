@@ -6,7 +6,13 @@ import numpy as np
 class RunningMeanStd:
     """Tracks running per-feature mean and variance using Chan's parallel update."""
 
-    def __init__(self, shape: tuple[int, ...] | int, epsilon: float = 1e-4, clip: float = 10.0):
+    def __init__(
+        self,
+        shape: tuple[int, ...] | int,
+        epsilon: float = 1e-4,
+        clip: float = 10.0,
+        min_std: float = 1e-4,
+    ):
         if isinstance(shape, int):
             shape = (shape,)
         self.shape = tuple(shape)
@@ -14,10 +20,11 @@ class RunningMeanStd:
         self.var = np.ones(self.shape, dtype=np.float64)
         self.count = float(epsilon)
         self.clip = float(clip)
+        self.min_std = float(min_std)
 
     @property
     def std(self) -> np.ndarray:
-        return np.sqrt(self.var + 1e-8)
+        return np.maximum(np.sqrt(self.var + 1e-8), self.min_std)
 
     def update(self, x: np.ndarray) -> None:
         """Update running statistics from a batch of observations `(N, *shape)`."""
@@ -56,6 +63,7 @@ class RunningMeanStd:
             "var": self.var.copy(),
             "count": float(self.count),
             "clip": float(self.clip),
+            "min_std": float(self.min_std),
         }
 
     def load_state_dict(self, state: dict) -> None:
@@ -64,3 +72,4 @@ class RunningMeanStd:
         self.var = np.array(state["var"], dtype=np.float64, copy=True)
         self.count = float(state["count"])
         self.clip = float(state["clip"])
+        self.min_std = float(state.get("min_std", 1e-4))
