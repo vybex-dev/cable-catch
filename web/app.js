@@ -1,3 +1,4 @@
+import { SoundEngine } from "./audio.js";
 import { RealisticScene } from "./scene.js";
 import { drawTopDown, topdownPointerToDeck } from "./topdown.js";
 
@@ -27,6 +28,7 @@ const ui = {
   replayBtn: $("replay-btn"),
   playBtn: $("play-btn"),
   speedBtn: $("speed-btn"),
+  muteBtn: $("mute-btn"),
   sceneCanvas: $("scene-canvas"),
   topdownCanvas: $("topdown-canvas"),
   cablesBody: $("cables-body"),
@@ -118,6 +120,7 @@ const state = {
 };
 
 let scene3d = null;
+const sound = new SoundEngine();
 const worker = new Worker("sim_worker.js", { type: "module" });
 
 function buildCmdRows() {
@@ -380,6 +383,7 @@ function startScenario(seed) {
   state.latestEnvs = [];
   state.cumReward = { shaping: 0, hook_event: 0, end: 0, overload: 0, action_smooth: 0 };
   state.roundRecorded = false;
+  sound.resetScenario();
   state.usedSlowMo = state.speed < 1.0;
   state.humanTarget = { cx: 0, cy: 0, gap: 6.0 };
   ui.playReadout.textContent = `Target: (0.00, 0.00) m · Opening ±6.00 m`;
@@ -503,6 +507,10 @@ worker.onmessage = ({ data }) => {
     }
     updateTelemetry(env);
     updateHowItDecides(env);
+    const waveWind = state.mode === "break"
+      ? { heave: state.breakCfg.heave, windSpeed: state.breakCfg.meanWind }
+      : { heave: state.presets?.[state.preset]?.heave ?? 0, windSpeed: state.presets?.[state.preset]?.mean_wind ?? 0 };
+    sound.update(env, { playing: state.playing, ...waveWind });
     if (scene3d) {
       scene3d.update(data.envs, {
         fairView: state.mode === "play" && state.fairView,
@@ -612,6 +620,9 @@ ui.playBtn.addEventListener("click", () => {
   if (!state.ready || allEnvsEnded()) return;
   state.playing = !state.playing;
   syncPlayButton();
+  if (state.latestEnv) {
+    sound.update(state.latestEnv, { playing: state.playing });
+  }
 });
 
 ui.speedBtn.addEventListener("click", () => {
@@ -619,6 +630,18 @@ ui.speedBtn.addEventListener("click", () => {
   state.speed = next[state.speed] ?? 1;
   ui.speedBtn.textContent = `Speed ${state.speed}x`;
 });
+
+ui.muteBtn.addEventListener("click", () => {
+  sound.unlock();
+  const nextMuted = !sound.muted;
+  sound.setMuted(nextMuted);
+  ui.muteBtn.setAttribute("aria-pressed", String(nextMuted));
+  ui.muteBtn.textContent = nextMuted ? "Muted" : "Sound On";
+});
+
+for (const evName of ["pointerdown", "keydown"]) {
+  window.addEventListener(evName, () => sound.unlock(), { once: true });
+}
 
 ui.preset.addEventListener("change", (e) => {
   state.preset = e.target.value;
