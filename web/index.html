@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CableCatch — RL Booster Catch Simulator</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>CableCatch</h1>
+      <span>Four cables learn to catch a descending booster</span>
+    </div>
+
+    <nav class="tabs" aria-label="Demo modes">
+      <button type="button" aria-pressed="true">Watch</button>
+      <button type="button" disabled title="Coming in Step 3">Play vs AI</button>
+      <button type="button" disabled title="Coming in Step 3">Compare</button>
+      <button type="button" disabled title="Coming in Step 2">Break It</button>
+    </nav>
+
+    <div class="transport">
+      <button type="button" id="new-catch-btn" class="primary">New Catch</button>
+      <button type="button" id="play-btn">Pause</button>
+      <button type="button" id="replay-btn">Replay</button>
+      <button type="button" id="speed-btn">Speed 1x</button>
+      <label class="seed-label">
+        Seed
+        <input id="seed-input" type="number" min="0" step="1" value="0">
+      </label>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="stage" aria-label="3D simulation viewport">
+      <canvas id="scene-canvas" tabindex="0" aria-label="3D catch scene. Drag to orbit, scroll to zoom."></canvas>
+
+      <div class="hud-top">
+        <div id="status-pill" class="status-pill" aria-live="polite">LOADING</div>
+        <div class="cam-bar" role="group" aria-label="Camera presets">
+          <button type="button" data-cam="follow" aria-pressed="true">Follow</button>
+          <button type="button" data-cam="overview" aria-pressed="false">Overview</button>
+          <button type="button" data-cam="close" aria-pressed="false">Cable Close-up</button>
+          <button type="button" data-cam="side" aria-pressed="false">Side</button>
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <span>Drag to orbit · Scroll to zoom · Right-drag to pan</span>
+        <span class="num"><span id="clock">t = 0.00 s</span> · <span id="fps">0 FPS</span></span>
+      </div>
+
+      <div id="loader" class="loader-overlay">
+        <div class="loader-card">
+          <h2>Starting Browser Physics</h2>
+          <p id="loader-msg">Initializing Pyodide…</p>
+          <div class="progress-track">
+            <div id="loader-fill" class="progress-fill"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="dock">
+      <section class="card">
+        <h2>Watch Controls</h2>
+        <div class="control-grid">
+          <label for="controller-select">Controller</label>
+          <select id="controller-select"></select>
+
+          <label for="preset-select">Sea &amp; Wind</label>
+          <select id="preset-select" autocomplete="off">
+            <option value="calm" selected>Calm</option>
+            <option value="moderate">Moderate</option>
+            <option value="rough">Rough</option>
+            <option value="extreme">Extreme</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Cable Plane (Top-Down)</h2>
+        <canvas id="topdown-canvas"></canvas>
+      </section>
+
+      <section class="card">
+        <h2>Cable Telemetry</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Cable</th>
+              <th>Clearance</th>
+              <th>Hook Load</th>
+            </tr>
+          </thead>
+          <tbody id="cables-body"></tbody>
+        </table>
+        <p id="facts" class="facts num"></p>
+      </section>
+    </aside>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

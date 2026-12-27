@@ -95,6 +95,8 @@ def train_ours(
     cfg: dict,
     dense_weight: float = 0.12,
     init_log_std: float = -0.5,
+    early_update: int = 10,
+    middle_update: int = 45,
 ) -> dict:
     ppo_cfg = PPOConfig(
         num_envs=512,
@@ -122,25 +124,38 @@ def train_ours(
     env = SafeDenseTrackingWrapper(raw_env, weight=dense_weight)
     agent = PPOAgent(obs_dim=OBS_DIM, act_dim=ACT_DIM, config=ppo_cfg)
 
-    def on_eval_clean(a: PPOAgent, update: int, step: int) -> dict:
-        res = eval_calm_slice(lambda o: a.act(o, deterministic=True), num_scenarios=eval_scenarios, cfg=cfg)
-        print(f"  [ours] update {update:3d} step {step:8d} | eval_catch={res['catch_rate']:5.1%}", flush=True)
-        return {"catch_rate": res["catch_rate"]}
+    ckpt_dir = PHASE3_DIR / "checkpoints"
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    early_target = min(max(early_update, 1), updates) if early_update > 0 else 0
+    middle_target = min(max(middle_update, 1), updates) if middle_update > 0 else 0
+
+    def on_update(a: PPOAgent, update: int, step: int) -> dict:
+        if update == early_target:
+            a.save_checkpoint(ckpt_dir / f"ours_seed{seed}_early.pt", extra={"update": update})
+            a.export_npz(ckpt_dir / f"ours_seed{seed}_early.npz", include_critic=True)
+        if update == middle_target:
+            a.save_checkpoint(ckpt_dir / f"ours_seed{seed}_middle.pt", extra={"update": update})
+            a.export_npz(ckpt_dir / f"ours_seed{seed}_middle.npz", include_critic=True)
+        if eval_every > 0 and (update % eval_every == 0 or update == updates):
+            res = eval_calm_slice(lambda o: a.act(o, deterministic=True), num_scenarios=eval_scenarios, cfg=cfg)
+            print(f"  [ours] update {update:3d} step {step:8d} | eval_catch={res['catch_rate']:5.1%}", flush=True)
+            return {"catch_rate": res["catch_rate"]}
+        return {}
 
     t0 = time.perf_counter()
     history = agent.train(
         env,
         total_timesteps=total_timesteps,
         log_dir=PHASE3_DIR / "tb" / f"ours_seed{seed}",
-        eval_callback=on_eval_clean,
-        eval_every_updates=eval_every,
+        eval_callback=on_update,
+        eval_every_updates=1,
     )
     elapsed = time.perf_counter() - t0
 
-    ckpt_path = PHASE3_DIR / "checkpoints" / f"ours_seed{seed}.pt"
-    npz_path = PHASE3_DIR / "checkpoints" / f"ours_seed{seed}.npz"
+    ckpt_path = ckpt_dir / f"ours_seed{seed}.pt"
+    npz_path = ckpt_dir / f"ours_seed{seed}.npz"
     agent.save_checkpoint(ckpt_path, extra={"elapsed_s": elapsed})
-    agent.export_npz(npz_path)
+    agent.export_npz(npz_path, include_critic=True)
 
     full_eval = evaluate_controller(
         lambda o: agent.act(o, deterministic=True),
@@ -242,7 +257,9 @@ def main():
     parser = argparse.ArgumentParser(description="Train SB3 and our PPO on calm conditions")
     parser.add_argument("--algos", nargs="+", default=["ours", "sb3"], choices=["ours", "sb3"])
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
-    parser.add_argument("--updates", type=int, default=85, help="Number of 512x128 rollouts")
+    parser.add_argument("--updates", type=int, default=75, help="Number of 512x128 rollouts")
+    parser.add_argument("--early-update", type=int, default=10, help="Update at which to save early checkpoint (0 disables)")
+    parser.add_argument("--middle-update", type=int, default=45, help="Update at which to save middle checkpoint (0 disables)")
     parser.add_argument("--eval-every", type=int, default=10)
     parser.add_argument("--eval-scenarios", type=int, default=200)
     parser.add_argument("--dense-weight", type=float, default=0.12)
@@ -260,6 +277,7 @@ def main():
                     train_ours(
                         seed, args.updates, args.eval_every, args.eval_scenarios, args.device, cfg,
                         dense_weight=args.dense_weight, init_log_std=args.init_log_std,
+                        early_update=args.early_update, middle_update=args.middle_update,
                     )
                 )
             else:

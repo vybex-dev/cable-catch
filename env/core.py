@@ -415,6 +415,7 @@ class CableCatchVecEnv:
                 "action_smooth": r_action,
             },
             "outcome": final_outcome,
+            "hook_load": sim_info["hook_load"],
             "peak_load": final_peak_load,
             "final_offset": final_offset,
             "settle_time": final_settle_time,

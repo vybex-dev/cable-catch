@@ -419,9 +419,14 @@ class PPOAgent:
         agent.update_count = int(payload.get("update_count", 0))
         return agent
 
-    def export_npz(self, path: str | Path) -> Path:
+    def export_npz(self, path: str | Path, include_critic: bool = False) -> Path:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        weights = extract_actor_npz_dict(self.model, self.obs_norm)
+        weights = extract_actor_npz_dict(
+            self.model,
+            self.obs_norm,
+            include_critic=include_critic,
+            critic_obs_norm=self.critic_obs_norm,
+        )
         np.savez(path, **weights)
         return path

@@ -72,8 +72,13 @@ class ActorCritic(nn.Module):
         return self.actor(obs)
 
 
-def extract_actor_npz_dict(model: ActorCritic, obs_norm: RunningMeanStd | None = None) -> dict[str, np.ndarray]:
-    """Extract actor linear layers and optional observation normalization stats into a NumPy dict."""
+def extract_actor_npz_dict(
+    model: ActorCritic,
+    obs_norm: RunningMeanStd | None = None,
+    include_critic: bool = False,
+    critic_obs_norm: RunningMeanStd | None = None,
+) -> dict[str, np.ndarray]:
+    """Extract actor linear layers, obs normalization stats, and optional critic layers into a NumPy dict."""
     data: dict[str, np.ndarray] = {}
     linears = [m for m in model.actor if isinstance(m, nn.Linear)]
     data["num_layers"] = np.array(len(linears), dtype=np.int32)
@@ -85,19 +90,50 @@ def extract_actor_npz_dict(model: ActorCritic, obs_norm: RunningMeanStd | None =
         data["obs_mean"] = obs_norm.mean.astype(np.float32)
         data["obs_std"] = obs_norm.std.astype(np.float32)
         data["obs_clip"] = np.array(obs_norm.clip, dtype=np.float32)
+
+    if include_critic:
+        c_linears = [m for m in model.critic if isinstance(m, nn.Linear)]
+        data["c_num_layers"] = np.array(len(c_linears), dtype=np.int32)
+        for idx, layer in enumerate(c_linears):
+            data[f"cW{idx}"] = layer.weight.detach().cpu().numpy().astype(np.float32)
+            data[f"cb{idx}"] = layer.bias.detach().cpu().numpy().astype(np.float32)
+        c_norm = critic_obs_norm if critic_obs_norm is not None else obs_norm
+        if c_norm is not None and c_norm is not obs_norm:
+            data["critic_obs_mean"] = c_norm.mean.astype(np.float32)
+            data["critic_obs_std"] = c_norm.std.astype(np.float32)
+            data["critic_obs_clip"] = np.array(c_norm.clip, dtype=np.float32)
     return data
+
+
+def _norm_numpy_obs(obs: np.ndarray, weights: dict[str, np.ndarray], prefix: str = "obs") -> np.ndarray:
+    x = np.asarray(obs, dtype=np.float32)
+    mean_k, std_k, clip_k = f"{prefix}_mean", f"{prefix}_std", f"{prefix}_clip"
+    if mean_k in weights and std_k in weights:
+        clip = float(weights.get(clip_k, 10.0))
+        x = np.clip((x - weights[mean_k]) / weights[std_k], -clip, clip).astype(np.float32)
+    return x
 
 
 def numpy_actor_forward(obs: np.ndarray, weights: dict[str, np.ndarray]) -> np.ndarray:
     """Pure NumPy deterministic forward pass matching `ActorCritic.act_deterministic`."""
-    x = np.asarray(obs, dtype=np.float32)
-    if "obs_mean" in weights and "obs_std" in weights:
-        clip = float(weights.get("obs_clip", 10.0))
-        x = np.clip((x - weights["obs_mean"]) / weights["obs_std"], -clip, clip).astype(np.float32)
-
+    x = _norm_numpy_obs(obs, weights, "obs")
     num_layers = int(weights["num_layers"])
     for idx in range(num_layers):
         x = x @ weights[f"W{idx}"].T + weights[f"b{idx}"]
         if idx < num_layers - 1:
             x = np.tanh(x)
     return x
+
+
+def numpy_critic_value(obs: np.ndarray, weights: dict[str, np.ndarray]) -> np.ndarray | None:
+    """Pure NumPy value pass matching `ActorCritic.get_value`, or None if critic weights absent."""
+    if "c_num_layers" not in weights:
+        return None
+    prefix = "critic_obs" if "critic_obs_mean" in weights else "obs"
+    x = _norm_numpy_obs(obs, weights, prefix)
+    num_layers = int(weights["c_num_layers"])
+    for idx in range(num_layers):
+        x = x @ weights[f"cW{idx}"].T + weights[f"cb{idx}"]
+        if idx < num_layers - 1:
+            x = np.tanh(x)
+    return np.squeeze(x, axis=-1)

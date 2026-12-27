@@ -11,6 +11,7 @@ from ppo import (
     RunningMeanStd,
     explained_variance,
     numpy_actor_forward,
+    numpy_critic_value,
 )
 
 
@@ -98,7 +99,7 @@ def test_checkpoint_roundtrip_and_npz_matches_pytorch(tmp_path):
     ckpt_path = tmp_path / "ckpt.pt"
     npz_path = tmp_path / "policy.npz"
     agent.save_checkpoint(ckpt_path)
-    agent.export_npz(npz_path)
+    agent.export_npz(npz_path, include_critic=True)
 
     loaded = PPOAgent.load_checkpoint(ckpt_path)
     test_obs = rng.normal(0.0, 3.0, size=(10, 6)).astype(np.float32)
@@ -109,6 +110,37 @@ def test_checkpoint_roundtrip_and_npz_matches_pytorch(tmp_path):
     weights = dict(np.load(npz_path))
     act_numpy = numpy_actor_forward(test_obs, weights)
     np.testing.assert_allclose(act_orig, act_numpy, atol=1e-5)
+
+    with torch.no_grad():
+        obs_t = torch.as_tensor(agent._norm_obs(test_obs, update=False), dtype=torch.float32)
+        val_torch = agent.model.get_value(obs_t).cpu().numpy()
+    val_numpy = numpy_critic_value(test_obs, weights)
+    assert val_numpy is not None
+    np.testing.assert_allclose(val_torch, val_numpy, atol=1e-5)
+
+
+def test_web_phase3_seed2_npz_matches_pytorch():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    pt_path = root / "results" / "phase3" / "checkpoints" / "ours_seed2.pt"
+    npz_path = root / "web" / "checkpoints" / "ours_seed2.npz"
+    assert pt_path.exists() and npz_path.exists()
+
+    agent = PPOAgent.load_checkpoint(pt_path)
+    rng = np.random.default_rng(123)
+    test_obs = rng.normal(0.0, 2.0, size=(32, agent.obs_dim)).astype(np.float32)
+    act_torch = agent.act(test_obs, deterministic=True)
+    with torch.no_grad():
+        obs_t = torch.as_tensor(agent._norm_obs(test_obs, update=False), dtype=torch.float32)
+        val_torch = agent.model.get_value(obs_t).cpu().numpy()
+
+    weights = dict(np.load(npz_path))
+    act_numpy = numpy_actor_forward(test_obs, weights)
+    val_numpy = numpy_critic_value(test_obs, weights)
+    assert val_numpy is not None
+    np.testing.assert_allclose(act_torch, act_numpy, atol=1e-5)
+    np.testing.assert_allclose(val_torch, val_numpy, atol=1e-5)
 
 
 def test_explained_variance():

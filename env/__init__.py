@@ -17,7 +17,10 @@ from env.core import (
     CableCatchVecEnv,
     condition_kwargs,
 )
-from env.gym_env import CableCatchEnv
+try:
+    from env.gym_env import CableCatchEnv
+except ModuleNotFoundError:  # Pyodide has NumPy only, no gymnasium
+    CableCatchEnv = None
 
 __all__ = [
     "ACT_DIM",
