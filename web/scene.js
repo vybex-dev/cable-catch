@@ -32,6 +32,10 @@ const CAMERA_PRESETS = {
   overview: { pos: [78, 66, 86], target: [0, 38, 0] },
   close: { pos: [19, 55, 22], target: [0, 45, 0] },
   side: { pos: [0, 50, 96], target: [0, 44, 0] },
+  top: { pos: [0, 128, 0.01], target: [0, 45, 0] },
+  deck: { pos: [-22, 5.5, 19], target: [0, 46, 0] },
+  onboard: { pos: [3.4, 65, 0], target: [0, 45, 0] },
+  orbit: { pos: [54, 62, 54], target: [0, 46, 0] },
 };
 
 export class RealisticScene {
@@ -45,6 +49,8 @@ export class RealisticScene {
     this.latestDesiredTarget = this.followTarget.clone();
     this._tmpBase = new THREE.Vector3();
     this._tmpDelta = new THREE.Vector3();
+    this._tmpOnboardPos = new THREE.Vector3();
+    this._tmpOnboardLook = new THREE.Vector3();
     this._raycaster = new THREE.Raycaster();
     this._plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -geometry.plane_height);
     this._hitPt = new THREE.Vector3();
@@ -668,6 +674,9 @@ export class RealisticScene {
 
   setCameraPreset(name) {
     this.camMode = name;
+    this.controls.autoRotate = name === "orbit";
+    this.controls.autoRotateSpeed = 0.65;
+    this.controls.enabled = name !== "onboard";
     const preset = CAMERA_PRESETS[name] || CAMERA_PRESETS.follow;
     if (name === "follow") {
       this.camera.position.set(
@@ -676,11 +685,26 @@ export class RealisticScene {
         this.followTarget.z + preset.pos[2],
       );
       this.controls.target.copy(this.followTarget);
+    } else if (name === "onboard") {
+      this._updateOnboardCamera();
+      return;
     } else {
       this.camera.position.set(...preset.pos);
       this.controls.target.set(...preset.target);
     }
     this.controls.update();
+  }
+
+  _updateOnboardCamera() {
+    const rig = this.rigs?.[0];
+    if (!rig) return;
+    rig.boosterGroup.updateMatrixWorld(true);
+    const localY = this.g.length - this.g.com_height - 4.2;
+    this._tmpOnboardPos.set(this.g.radius + 1.25, localY, 1.25).applyMatrix4(rig.boosterGroup.matrixWorld);
+    this._tmpOnboardLook.set(0.2, -this.g.com_height - 8.0, 0.0).applyMatrix4(rig.boosterGroup.matrixWorld);
+    this.camera.position.copy(this._tmpOnboardPos);
+    this.camera.lookAt(this._tmpOnboardLook);
+    this.controls.target.copy(this._tmpOnboardLook);
   }
 
   screenToCablePlane(clientX, clientY) {
@@ -848,16 +872,19 @@ export class RealisticScene {
       this._stepRigEffects(this.rigs[1], dt, simRunning);
     }
 
-    if (this.camMode === "follow" && this.latestDesiredTarget) {
+    if (this.camMode === "onboard") {
+      this._updateOnboardCamera();
+    } else if (this.camMode === "follow" && this.latestDesiredTarget) {
       this.prevFollowTarget.copy(this.followTarget);
       const alpha = 1 - Math.exp(-4.5 * dt);
       this.followTarget.lerp(this.latestDesiredTarget, alpha);
       this._tmpDelta.subVectors(this.followTarget, this.prevFollowTarget);
       this.camera.position.add(this._tmpDelta);
       this.controls.target.add(this._tmpDelta);
+      this.controls.update();
+    } else {
+      this.controls.update();
     }
-
-    this.controls.update();
 
     const w = this.canvas.clientWidth || this.canvas.width;
     const h = this.canvas.clientHeight || this.canvas.height;
