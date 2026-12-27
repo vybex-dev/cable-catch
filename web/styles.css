@@ -368,3 +368,83 @@ th {
   color: var(--muted);
   font-size: 12px;
 }
+
+.slider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.slider-row > span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.slider-row strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.slider-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.check-row {
+  display: flex;
+  gap: 12px;
+  margin: 10px 0 8px;
+  font-size: 12px;
+}
+
+.check-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fault-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.fault-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.fault-row span {
+  width: 22px;
+  font-family: var(--font-mono);
+  color: var(--muted);
+}
+
+.fault-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.btn-row {
+  display: flex;
+  gap: 6px;
+}
+
+.btn-row button {
+  flex: 1;
+  font-size: 12px;
+  padding: 5px 8px;
+}

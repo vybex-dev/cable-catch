@@ -31,11 +31,30 @@ const ui = {
   topdownCanvas: $("topdown-canvas"),
   cablesBody: $("cables-body"),
   camButtons: Array.from(document.querySelectorAll("[data-cam]")),
+  modeButtons: Array.from(document.querySelectorAll("[data-mode]")),
+  breakCard: $("break-card"),
+  slHeave: $("sl-heave"),
+  slRoll: $("sl-roll"),
+  slPitch: $("sl-pitch"),
+  slWind: $("sl-wind"),
+  slDelay: $("sl-delay"),
+  valHeave: $("val-heave"),
+  valRoll: $("val-roll"),
+  valPitch: $("val-pitch"),
+  valWind: $("val-wind"),
+  valDelay: $("val-delay"),
+  chkNoise: $("chk-noise"),
+  chkDropout: $("chk-dropout"),
+  faultSelects: Array.from(document.querySelectorAll("[data-fault-cable]")),
+  btnBlackout: $("btn-blackout"),
+  btnClearFaults: $("btn-clear-faults"),
 };
 
 const state = {
   ready: false,
+  mode: "watch",
   geometry: null,
+  presets: null,
   playing: true,
   speed: 1.0,
   seed: 0,
@@ -48,6 +67,16 @@ const state = {
   fpsFrames: 0,
   fpsLastSample: performance.now(),
   fpsValue: 0,
+  breakCfg: {
+    heave: 0,
+    rollDeg: 0,
+    pitchDeg: 0,
+    meanWind: 0,
+    delaySeconds: 0,
+    noiseEnabled: true,
+    dropoutEnabled: false,
+    cableFaults: [0, 0, 0, 0],
+  },
 };
 
 let scene3d = null;
@@ -106,6 +135,37 @@ function setControlsEnabled(enabled) {
   if (enabled) syncPlayButton();
 }
 
+function syncBreakInputsFromPreset(presetName) {
+  const p = state.presets?.[presetName];
+  if (!p) return;
+  state.breakCfg.heave = p.heave;
+  state.breakCfg.rollDeg = p.roll_deg;
+  state.breakCfg.pitchDeg = p.pitch_deg;
+  state.breakCfg.meanWind = p.mean_wind;
+  state.breakCfg.noiseEnabled = true;
+  state.breakCfg.delaySeconds = presetName === "calm" ? 0 : 0.15;
+  renderBreakControls();
+}
+
+function renderBreakControls() {
+  const b = state.breakCfg;
+  ui.slHeave.value = String(b.heave);
+  ui.slRoll.value = String(b.rollDeg);
+  ui.slPitch.value = String(b.pitchDeg);
+  ui.slWind.value = String(b.meanWind);
+  ui.slDelay.value = String(Math.round(b.delaySeconds * 1000));
+  ui.valHeave.textContent = `${b.heave.toFixed(1)} m`;
+  ui.valRoll.textContent = `${b.rollDeg.toFixed(1)}°`;
+  ui.valPitch.textContent = `${b.pitchDeg.toFixed(1)}°`;
+  ui.valWind.textContent = `${b.meanWind.toFixed(0)} m/s`;
+  ui.valDelay.textContent = `${Math.round(b.delaySeconds * 1000)} ms`;
+  ui.chkNoise.checked = b.noiseEnabled;
+  ui.chkDropout.checked = b.dropoutEnabled;
+  ui.faultSelects.forEach((sel, i) => {
+    sel.value = String(b.cableFaults[i]);
+  });
+}
+
 function startScenario(seed) {
   if (!state.ready) return;
   state.seed = Math.max(0, Math.floor(Number(seed) || 0));
@@ -114,13 +174,21 @@ function startScenario(seed) {
   state.playing = true;
   state.simAcc = 0;
   state.stepInFlight = false;
-  if (scene3d) scene3d.setSeaPreset(state.preset);
+  if (scene3d) {
+    if (state.mode === "break") {
+      scene3d.setWaveParams(state.breakCfg.heave, state.breakCfg.meanWind);
+    } else {
+      scene3d.setSeaPreset(state.preset);
+    }
+  }
   syncPlayButton();
+  const overrides = state.mode === "break" ? { ...state.breakCfg } : {};
   worker.postMessage({
     type: "reset",
     seed: state.seed,
     preset: state.preset,
     controllers: [state.controllerId],
+    overrides,
   });
 }
 
@@ -196,7 +264,9 @@ worker.onmessage = ({ data }) => {
 
   if (data.type === "ready") {
     state.geometry = data.geometry;
+    state.presets = data.presets;
     state.ready = true;
+    syncBreakInputsFromPreset(state.preset);
     populateControllers(data.controllers);
     scene3d = new RealisticScene(ui.sceneCanvas, data.geometry);
     scene3d.setSeaPreset(state.preset);
@@ -280,7 +350,81 @@ ui.speedBtn.addEventListener("click", () => {
 
 ui.preset.addEventListener("change", (e) => {
   state.preset = e.target.value;
+  if (state.mode === "break") syncBreakInputsFromPreset(state.preset);
   startScenario(state.seed);
+});
+
+for (const btn of ui.modeButtons) {
+  btn.addEventListener("click", () => {
+    if (btn.disabled) return;
+    state.mode = btn.dataset.mode;
+    for (const b of ui.modeButtons) {
+      b.setAttribute("aria-pressed", String(b === btn));
+    }
+    ui.breakCard.hidden = state.mode !== "break";
+    if (state.mode === "break") {
+      syncBreakInputsFromPreset(state.preset);
+    }
+    startScenario(state.seed);
+  });
+}
+
+function sendLiveFault(payload) {
+  if (!state.ready) return;
+  worker.postMessage({ type: "fault", ...payload });
+}
+
+for (const [el, key] of [
+  [ui.slHeave, "heave"],
+  [ui.slRoll, "rollDeg"],
+  [ui.slPitch, "pitchDeg"],
+  [ui.slWind, "meanWind"],
+]) {
+  el.addEventListener("input", () => {
+    state.breakCfg[key] = Number(el.value);
+    renderBreakControls();
+    if (scene3d) scene3d.setWaveParams(state.breakCfg.heave, state.breakCfg.meanWind);
+    sendLiveFault({ [key]: state.breakCfg[key] });
+  });
+}
+
+ui.slDelay.addEventListener("input", () => {
+  state.breakCfg.delaySeconds = Number(ui.slDelay.value) / 1000;
+  renderBreakControls();
+  sendLiveFault({ delaySeconds: state.breakCfg.delaySeconds });
+});
+
+ui.chkNoise.addEventListener("change", () => {
+  state.breakCfg.noiseEnabled = ui.chkNoise.checked;
+  sendLiveFault({ noiseEnabled: state.breakCfg.noiseEnabled });
+});
+
+ui.chkDropout.addEventListener("change", () => {
+  state.breakCfg.dropoutEnabled = ui.chkDropout.checked;
+  sendLiveFault({ dropoutEnabled: state.breakCfg.dropoutEnabled });
+});
+
+ui.faultSelects.forEach((sel, idx) => {
+  sel.addEventListener("change", () => {
+    const ft = Number(sel.value);
+    state.breakCfg.cableFaults[idx] = ft;
+    sendLiveFault({ cableIndex: idx, faultType: ft, allEnvs: true });
+  });
+});
+
+ui.btnBlackout.addEventListener("click", () => {
+  sendLiveFault({ blackoutSeconds: 1.0 });
+});
+
+ui.btnClearFaults.addEventListener("click", () => {
+  state.breakCfg.cableFaults = [0, 0, 0, 0];
+  state.breakCfg.delaySeconds = 0;
+  state.breakCfg.dropoutEnabled = false;
+  renderBreakControls();
+  for (let i = 0; i < 4; i++) {
+    sendLiveFault({ cableIndex: i, faultType: 0, allEnvs: true });
+  }
+  sendLiveFault({ delaySeconds: 0, dropoutEnabled: false });
 });
 
 ui.controller.addEventListener("change", (e) => {

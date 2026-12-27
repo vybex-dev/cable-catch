@@ -22,10 +22,10 @@
     </div>
 
     <nav class="tabs" aria-label="Demo modes">
-      <button type="button" aria-pressed="true">Watch</button>
-      <button type="button" disabled title="Coming in Step 3">Play vs AI</button>
-      <button type="button" disabled title="Coming in Step 3">Compare</button>
-      <button type="button" disabled title="Coming in Step 2">Break It</button>
+      <button type="button" data-mode="watch" aria-pressed="true">Watch</button>
+      <button type="button" data-mode="play" disabled title="Coming in Step 3">Play vs AI</button>
+      <button type="button" data-mode="compare" disabled title="Coming in Step 4">Compare</button>
+      <button type="button" data-mode="break" aria-pressed="false">Break It</button>
     </nav>
 
     <div class="transport">
@@ -84,6 +84,49 @@
             <option value="rough">Rough</option>
             <option value="extreme">Extreme</option>
           </select>
+        </div>
+      </section>
+
+      <section id="break-card" class="card" hidden>
+        <h2>Break It — Disturbances &amp; Faults</h2>
+        <div class="slider-list">
+          <label class="slider-row">
+            <span>Heave <strong id="val-heave" class="num">0.0 m</strong></span>
+            <input id="sl-heave" type="range" min="0" max="2.5" step="0.1" value="0">
+          </label>
+          <label class="slider-row">
+            <span>Roll <strong id="val-roll" class="num">0.0°</strong></span>
+            <input id="sl-roll" type="range" min="0" max="5" step="0.2" value="0">
+          </label>
+          <label class="slider-row">
+            <span>Pitch <strong id="val-pitch" class="num">0.0°</strong></span>
+            <input id="sl-pitch" type="range" min="0" max="3" step="0.1" value="0">
+          </label>
+          <label class="slider-row">
+            <span>Wind <strong id="val-wind" class="num">0 m/s</strong></span>
+            <input id="sl-wind" type="range" min="0" max="25" step="1" value="0">
+          </label>
+          <label class="slider-row">
+            <span>Sensor Delay <strong id="val-delay" class="num">0 ms</strong></span>
+            <input id="sl-delay" type="range" min="0" max="300" step="50" value="0">
+          </label>
+        </div>
+
+        <div class="check-row">
+          <label><input id="chk-noise" type="checkbox"> Sensor Noise</label>
+          <label><input id="chk-dropout" type="checkbox"> Random Dropout</label>
+        </div>
+
+        <div class="fault-grid" aria-label="Per-cable motor faults">
+          <div class="fault-row"><span>+x</span><select data-fault-cable="0"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
+          <div class="fault-row"><span>-x</span><select data-fault-cable="1"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
+          <div class="fault-row"><span>+y</span><select data-fault-cable="2"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
+          <div class="fault-row"><span>-y</span><select data-fault-cable="3"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
+        </div>
+
+        <div class="btn-row">
+          <button type="button" id="btn-blackout">Drop Sensor 1s</button>
+          <button type="button" id="btn-clear-faults">Clear Faults</button>
         </div>
       </section>
 

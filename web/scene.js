@@ -762,6 +762,15 @@ export class RealisticScene {
     this.oceanUniforms.uFoam.value = p.foam;
   }
 
+  setWaveParams(heave = 0, wind = 0) {
+    const h = Math.max(0, Number(heave) || 0);
+    const w = Math.max(0, Number(wind) || 0);
+    const severity = Math.min(1.25, Math.max(h / 1.8, w / 22));
+    this.oceanUniforms.uWaveAmp.value = 0.06 + severity * 1.45;
+    this.oceanUniforms.uChop.value = Math.min(1.0, 0.22 + severity * 0.78);
+    this.oceanUniforms.uFoam.value = Math.min(0.95, 0.04 + severity * 0.8);
+  }
+
   setCameraPreset(name) {
     this.camMode = name;
     const preset = CAMERA_PRESETS[name] || CAMERA_PRESETS.follow;

@@ -28,7 +28,7 @@ let initialized = false;
 const BRIDGE_PY = `
 import json
 import numpy as np
-from sim import contact, quat
+from sim import contact, deck as deck_module, quat
 from sim.config import load_config
 from sim.state import CAUGHT, OUTCOME_NAMES, OUTWARD, RUNNING
 from env.core import CableCatchVecEnv, condition_kwargs
@@ -165,6 +165,47 @@ def _build_state_payload():
         })
     return {"envs": envs, "allDone": bool(_done_sent)}
 
+def _sync_wave_wind(overrides):
+    if _vec is None:
+        return
+    heave = float(overrides["heave"]) if "heave" in overrides else None
+    roll_deg = float(overrides["rollDeg"]) if "rollDeg" in overrides else None
+    pitch_deg = float(overrides["pitchDeg"]) if "pitchDeg" in overrides else None
+    mean_wind = float(overrides["meanWind"]) if "meanWind" in overrides else None
+
+    if heave is not None or roll_deg is not None or pitch_deg is not None:
+        h = heave if heave is not None else _vec.preset["heave"]
+        r = roll_deg if roll_deg is not None else _vec.preset["roll_deg"]
+        p = pitch_deg if pitch_deg is not None else _vec.preset["pitch_deg"]
+        if h > 0.0 or r > 0.0 or p > 0.0:
+            if not hasattr(_vec.deck, "amps"):
+                _vec.deck = deck_module.WaveDeck(_vec.num_envs, _vec.rng, _cfg, h, r, p)
+                _vec.sim.deck = _vec.deck
+                if _vec.num_envs > 1:
+                    _vec.deck.phases[:] = _vec.deck.phases[:1]
+                    _vec.deck.omega_grid[:] = _vec.deck.omega_grid[:1]
+            else:
+                targets = np.array([h * _vec.deck.drift_scale, h * _vec.deck.drift_scale, h, np.radians(r), np.radians(p)])
+                _vec.deck.amps[:] = targets[None, :, None] * _vec.deck.amp_scale[None, None, :]
+        elif hasattr(_vec.deck, "amps"):
+            _vec.deck.amps[:] = 0.0
+
+    if mean_wind is not None:
+        _vec.wind.enabled = mean_wind > 0.0
+        _vec.wind.gusts_enabled = mean_wind > 0.0 and _vec.gusts_enabled
+        _vec.wind.mean_speed[:] = mean_wind
+        _vec.wind._update_params(np.ones(_vec.num_envs, dtype=bool))
+        if mean_wind <= 0.0:
+            _vec.wind.mean[:] = 0.0
+            _vec.wind.gust[:] = 0.0
+        elif not np.any(_vec.wind.mean):
+            _vec.wind.reset(np.ones(_vec.num_envs, dtype=bool), mean_speed=mean_wind)
+        else:
+            # Rescale existing wind direction smoothly to the new mean speed
+            cur_norm = np.linalg.norm(_vec.wind.mean[:, :2], axis=1, keepdims=True)
+            dir_xy = np.where(cur_norm > 1e-6, _vec.wind.mean[:, :2] / np.maximum(cur_norm, 1e-6), np.array([[1.0, 0.0]]))
+            _vec.wind.mean[:, :2] = dir_xy * mean_wind
+
 def reset_sim(seed, preset, controllers_json, overrides_json="{}"):
     global _vec, _obs, _controllers, _done_sent, _last_actions, _last_hook_load, _last_reward_terms, _last_values
     overrides = json.loads(overrides_json)
@@ -183,6 +224,10 @@ def reset_sim(seed, preset, controllers_json, overrides_json="{}"):
         kwargs["ship_motion"] = bool(overrides["shipMotion"])
     if "windEnabled" in overrides:
         kwargs["wind_enabled"] = bool(overrides["windEnabled"])
+    if any(float(overrides.get(k, 0.0)) > 0.0 for k in ("heave", "rollDeg", "pitchDeg")):
+        kwargs["ship_motion"] = True
+    if float(overrides.get("meanWind", 0.0)) > 0.0:
+        kwargs["wind_enabled"] = True
 
     _vec = CableCatchVecEnv(
         num_envs=num_envs,
@@ -221,6 +266,15 @@ def reset_sim(seed, preset, controllers_json, overrides_json="{}"):
     else:
         _obs, _ = _vec.reset()
 
+    _blackout_steps = 0
+    _saved_dropout_enabled = bool(kwargs.get("dropout_enabled", False))
+    _sync_wave_wind(overrides)
+    if "cableFaults" in overrides:
+        for ci, ft in enumerate(overrides["cableFaults"]):
+            apply_fault(json.dumps({"cableIndex": ci, "faultType": int(ft), "allEnvs": True}))
+    if "delaySeconds" in overrides and overrides["delaySeconds"] is not None:
+        apply_fault(json.dumps({"delaySeconds": float(overrides["delaySeconds"])}))
+
     _done_sent = False
     _last_actions = np.zeros((num_envs, 4))
     _last_hook_load = np.zeros((num_envs, 4))
@@ -231,10 +285,18 @@ def reset_sim(seed, preset, controllers_json, overrides_json="{}"):
     ]
     return json.dumps(_build_state_payload())
 
+_blackout_steps = 0
+
 def step_sim(human_actions_json="null"):
-    global _obs, _done_sent, _last_actions, _last_hook_load, _last_reward_terms, _last_values
+    global _obs, _done_sent, _last_actions, _last_hook_load, _last_reward_terms, _last_values, _blackout_steps
     if _vec is None:
         return json.dumps({"error": "Simulation not initialized"})
+    if _blackout_steps > 0:
+        _blackout_steps -= 1
+        if _blackout_steps == 0:
+            _vec.sensors.dropout_prob = float(_cfg["sensors"]["dropout_prob"])
+            _vec.sensors.dropout_enabled = bool(_saved_dropout_enabled)
+            _vec.sensors.env_dropout[:] = bool(_saved_dropout_enabled)
     human_actions = json.loads(human_actions_json)
     n = _vec.num_envs
     actions = np.zeros((n, 4), dtype=np.float64)
@@ -263,33 +325,53 @@ def step_sim(human_actions_json="null"):
     _done_sent = done_all
     return json.dumps(_build_state_payload())
 
+_saved_dropout_enabled = False
+
 def apply_fault(payload_json):
+    global _blackout_steps, _saved_dropout_enabled
     if _vec is None:
         return
     p = json.loads(payload_json)
     if "cableIndex" in p and "faultType" in p:
-        env_idx = int(p.get("envIndex", 0))
         ci = int(p["cableIndex"])
         ft = int(p["faultType"])
+        targets = range(_vec.num_envs) if p.get("allEnvs", True) else [int(p.get("envIndex", 0))]
         _vec.faults.enabled = True
-        _vec.faults.env_enabled[env_idx] = True
-        _vec.faults.fault_type[env_idx, ci] = ft
-        if ft == 1:
-            _vec.faults.speed_scale[env_idx, ci] = _vec.faults.speed_scale_val
-        elif ft == 3:
-            _vec.faults.speed_scale[env_idx, ci] = 0.0
-        else:
-            _vec.faults.speed_scale[env_idx, ci] = 1.0
+        for env_idx in targets:
+            _vec.faults.env_enabled[env_idx] = True
+            _vec.faults.fault_type[env_idx, ci] = ft
+            if ft == 1:
+                _vec.faults.speed_scale[env_idx, ci] = _vec.faults.speed_scale_val
+            elif ft == 3:
+                _vec.faults.speed_scale[env_idx, ci] = 0.0
+            else:
+                _vec.faults.speed_scale[env_idx, ci] = 1.0
     if "delaySeconds" in p:
         hz = _cfg["time"]["control_rate_hz"]
         steps = max(0, min(_vec.sensors.max_steps, int(round(float(p["delaySeconds"]) * hz))))
         _vec.sensors.delay_enabled = steps > 0
         _vec.sensors.env_delay[:] = steps > 0
         _vec.sensors.delay_steps[:] = steps
+    if "noiseEnabled" in p:
+        en = bool(p["noiseEnabled"])
+        _vec.sensors.noise_enabled = en
+        _vec.sensors.env_noise[:] = en
     if "dropoutEnabled" in p:
         en = bool(p["dropoutEnabled"])
-        _vec.sensors.dropout_enabled = en
-        _vec.sensors.env_dropout[:] = en
+        _saved_dropout_enabled = en
+        if _blackout_steps == 0:
+            _vec.sensors.dropout_prob = float(_cfg["sensors"]["dropout_prob"])
+            _vec.sensors.dropout_enabled = en
+            _vec.sensors.env_dropout[:] = en
+    if "blackoutSeconds" in p:
+        hz = _cfg["time"]["control_rate_hz"]
+        _saved_dropout_enabled = bool(_vec.sensors.dropout_enabled)
+        _blackout_steps = max(1, int(round(float(p["blackoutSeconds"]) * hz)))
+        _vec.sensors.dropout_enabled = True
+        _vec.sensors.env_dropout[:] = True
+        _vec.sensors.dropout_prob = 1.0
+    if any(k in p for k in ("heave", "rollDeg", "pitchDeg", "meanWind")):
+        _sync_wave_wind(p)
 `;
 
 async function fetchCheckpoint(ctrl) {
