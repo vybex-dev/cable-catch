@@ -28,9 +28,9 @@ let initialized = false;
 const BRIDGE_PY = `
 import json
 import numpy as np
-from sim import quat
+from sim import contact, quat
 from sim.config import load_config
-from sim.state import OUTCOME_NAMES, OUTWARD, RUNNING
+from sim.state import CAUGHT, OUTCOME_NAMES, OUTWARD, RUNNING
 from env.core import CableCatchVecEnv, condition_kwargs
 from baselines.predictive import PredictiveController
 
@@ -121,12 +121,23 @@ def _build_state_payload():
     spans = (along >= 0.0) & (along <= b["length"])
     hook_h = tips_deck[:, :, 2].mean(axis=1) - plane
 
+    omega_w = np.einsum("nij,nj->ni", rot, st.omega)
+    _, _, live_load, _ = contact.hook_forces(
+        st.pos, st.vel, omega_w, rot, _vec.sim.offsets,
+        st.cable_pos, st.cable_vel, st.engaged, pose, deck_rot, _cfg,
+        stiffness_scale=st.stiffness_scale[:, None],
+        damping_scale=st.damping_scale[:, None],
+    )
+
     envs = []
     for i in range(n):
         code = int(st.outcome[i])
         terms = {}
         if _last_reward_terms is not None:
             terms = {k: float(v[i]) for k, v in _last_reward_terms.items()}
+        hook_load_n = live_load[i] if (code != RUNNING and st.engaged[i].any()) else (
+            _last_hook_load[i] if _last_hook_load is not None else live_load[i]
+        )
         envs.append({
             "t": float(st.t[i]),
             "outcome": code,
@@ -138,7 +149,7 @@ def _build_state_payload():
             "cables": st.cable_pos[i].tolist(),
             "cableVel": st.cable_vel[i].tolist(),
             "engaged": st.engaged[i].astype(bool).tolist(),
-            "tensions": (_last_hook_load[i] / 1000.0).tolist() if _last_hook_load is not None else [0.0, 0.0, 0.0, 0.0],
+            "tensions": (hook_load_n / 1000.0).tolist(),
             "peakLoad": float(_vec.ep_peak_load[i] / 1000.0),
             "actions": _last_actions[i].tolist() if _last_actions is not None else [0.0, 0.0, 0.0, 0.0],
             "rewardTerms": terms,
