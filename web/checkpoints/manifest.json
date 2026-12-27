@@ -1,0 +1,20 @@
+{
+  "controllers": [
+    {
+      "id": "ours_seed2",
+      "label": "Phase 3 Final AI (Seed 2)",
+      "type": "npz",
+      "path": "checkpoints/ours_seed2.npz",
+      "fallbackPath": "../results/phase3/checkpoints/ours_seed2.npz",
+      "historyLen": 1,
+      "stage": "final"
+    },
+    {
+      "id": "predictive",
+      "label": "Predictive Baseline",
+      "type": "predictive",
+      "historyLen": 1,
+      "stage": "baseline"
+    }
+  ]
+}

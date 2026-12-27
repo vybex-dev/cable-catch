@@ -464,11 +464,12 @@ onmessage = async ({ data }) => {
       await py.loadPackage("numpy", { messageCallback: () => {} });
 
       say(0.7, "Loading simulator modules…");
+      const pyBase = self.location.pathname.includes("/web/") ? "../" : "./";
       for (const dir of ["/app", "/app/configs", "/app/sim", "/app/env", "/app/baselines"]) {
         py.FS.mkdirTree(dir);
       }
       for (const file of PY_FILES) {
-        const res = await fetch(new URL("../" + file, self.location.href), { cache: "no-store" });
+        const res = await fetch(new URL(pyBase + file, self.location.href), { cache: "no-store" });
         if (!res.ok) throw new Error(`${file}: HTTP ${res.status}`);
         py.FS.writeFile("/app/" + file, await res.text());
       }
@@ -495,18 +496,22 @@ onmessage = async ({ data }) => {
         }
       }
 
-      // Also check optional Phase 3 early/middle checkpoints if user generated them locally.
-      for (const opt of [
-        { id: "ours_seed2_early", label: "Phase 3 Early AI (Seed 2)", path: "../results/phase3/checkpoints/ours_seed2_early.npz" },
-        { id: "ours_seed2_middle", label: "Phase 3 Middle AI (Seed 2)", path: "../results/phase3/checkpoints/ours_seed2_middle.npz" },
-      ]) {
-        try {
-          const res = await fetch(new URL(opt.path, self.location.href), { cache: "no-store" });
-          if (res.ok) {
-            loadFn(opt.id, new Uint8Array(await res.arrayBuffer()));
-            loadedControllers.push({ id: opt.id, label: opt.label, type: "npz", historyLen: 1, optional: true });
-          }
-        } catch {}
+      // In local repo dev (/web/), also probe optional Phase 3 early/middle checkpoints if generated.
+      if (pyBase === "../") {
+        const seen = new Set(loadedControllers.map((c) => c.id));
+        for (const opt of [
+          { id: "ours_seed2_early", label: "Phase 3 Early AI (Seed 2)", path: "../results/phase3/checkpoints/ours_seed2_early.npz" },
+          { id: "ours_seed2_middle", label: "Phase 3 Middle AI (Seed 2)", path: "../results/phase3/checkpoints/ours_seed2_middle.npz" },
+        ]) {
+          if (seen.has(opt.id)) continue;
+          try {
+            const res = await fetch(new URL(opt.path, self.location.href), { cache: "no-store" });
+            if (res.ok) {
+              loadFn(opt.id, new Uint8Array(await res.arrayBuffer()));
+              loadedControllers.push({ id: opt.id, label: opt.label, type: "npz", historyLen: 1, optional: true });
+            }
+          } catch {}
+        }
       }
 
       const meta = JSON.parse(py.runPython(`

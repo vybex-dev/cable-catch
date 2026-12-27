@@ -3,6 +3,11 @@ __pycache__/
 .pytest_cache/
 runs/
 checkpoints/
+!web/checkpoints/
+!web/checkpoints/*.json
+!web/checkpoints/*.npz
 results/
 *.npz
+!web/checkpoints/*.npz
+dist/
 .DS_Store
