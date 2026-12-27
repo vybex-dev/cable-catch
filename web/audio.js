@@ -116,6 +116,26 @@ export class SoundEngine {
 
   resetScenario() {
     this.prevEngaged = [false, false, false, false];
+    this.crashPlayed = false;
+  }
+
+  playCrash() {
+    if (!this.started || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const boom = this.ctx.createBufferSource();
+    boom.buffer = this.noiseBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(650, now);
+    lp.frequency.exponentialRampToValueAtTime(95, now + 0.9);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.65, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
+    boom.connect(lp);
+    lp.connect(g);
+    g.connect(this.master);
+    boom.start(now);
+    boom.stop(now + 1.05);
   }
 
   playClank(impactSpeed = 2.0) {
@@ -188,7 +208,11 @@ export class SoundEngine {
     this.motorGain.gain.setTargetAtTime(motorLevel, now, 0.04);
     this.motorOsc.frequency.setTargetAtTime(140 + meanCableSpd * 48, now, 0.04);
 
-    // Hook engagement clanks
+    // Hook engagement clanks & crash boom
+    if (env.outcome > 1 && !this.crashPlayed) {
+      this.crashPlayed = true;
+      this.playCrash();
+    }
     if (env.engaged) {
       for (let i = 0; i < 4; i++) {
         if (env.engaged[i] && !this.prevEngaged[i]) {

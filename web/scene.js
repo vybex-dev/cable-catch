@@ -590,10 +590,113 @@ export class RealisticScene {
     const sprayPool = this._createParticlePool(110, a.spriteTex, 0xe8f4fa, 5.2, 0.28);
     root.add(smokePool.points, sprayPool.points);
 
+    // Bisected crash debris (shown when outcome > 1)
+    const debrisGroup = new THREE.Group();
+    debrisGroup.visible = false;
+    root.add(debrisGroup);
+
+    const cutCapMat = new THREE.MeshStandardMaterial({ color: 0x181c20, roughness: 0.8, metalness: 0.4 });
+    const upperLen = length * 0.48;
+    const lowerLen = length * 0.52;
+
+    // Upper booster section (tank top + nose + grid fins)
+    const upperPiece = new THREE.Group();
+    const upperBody = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.98, upperLen, 28), a.capMat);
+    upperBody.castShadow = true;
+    const upperCap = new THREE.Mesh(new THREE.SphereGeometry(radius, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), a.capMat);
+    upperCap.scale.set(1, 0.55, 1);
+    upperCap.position.y = upperLen / 2;
+    const upperBulkhead = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.97, 24), cutCapMat);
+    upperBulkhead.rotation.x = Math.PI / 2;
+    upperBulkhead.position.y = -upperLen / 2;
+    upperPiece.add(upperBody, upperCap, upperBulkhead);
+    for (let k = 0; k < 4; k++) {
+      const fin = new THREE.Mesh(finBoxGeo, a.finMat);
+      const ang = Math.PI / 4 + (k * Math.PI) / 2;
+      fin.position.set(Math.cos(ang) * (radius + 1.1), upperLen / 2 - 3.6, -Math.sin(ang) * (radius + 1.1));
+      fin.rotation.y = ang;
+      upperPiece.add(fin);
+    }
+    debrisGroup.add(upperPiece);
+
+    // Lower booster section (soot tank + strakes + 9 engine bells)
+    const lowerPiece = new THREE.Group();
+    const lowerBody = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.98, radius, lowerLen, 28), a.boosterMat);
+    lowerBody.castShadow = true;
+    const lowerBulkhead = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.97, 24), cutCapMat);
+    lowerBulkhead.rotation.x = -Math.PI / 2;
+    lowerBulkhead.position.y = lowerLen / 2;
+    lowerPiece.add(lowerBody, lowerBulkhead);
+    for (let k = 0; k < 4; k++) {
+      const ang = Math.PI / 4 + (k * Math.PI) / 2;
+      const leg = new THREE.Mesh(legGeo, a.legMat);
+      leg.position.set(Math.cos(ang) * (radius + 0.1), -lowerLen / 2 + 4.0, Math.sin(ang) * (radius + 0.1));
+      leg.rotation.y = -ang;
+      lowerPiece.add(leg);
+    }
+    const cBell = new THREE.Mesh(bellGeo, a.bellMat);
+    cBell.position.y = -lowerLen / 2;
+    lowerPiece.add(cBell);
+    for (let k = 0; k < 8; k++) {
+      const ang = (k * Math.PI) / 4;
+      const bell = new THREE.Mesh(bellGeo, a.bellMat);
+      bell.position.set(Math.cos(ang) * 1.45, -lowerLen / 2, Math.sin(ang) * 1.45);
+      lowerPiece.add(bell);
+    }
+    debrisGroup.add(lowerPiece);
+
+    const pieces = [
+      {
+        mesh: upperPiece,
+        localOffsetY: length - upperLen / 2 - com_height,
+        vel: new THREE.Vector3(),
+        angVel: new THREE.Vector3(),
+        splashed: false,
+      },
+      {
+        mesh: lowerPiece,
+        localOffsetY: lowerLen / 2 - com_height,
+        vel: new THREE.Vector3(),
+        angVel: new THREE.Vector3(),
+        splashed: false,
+      },
+    ];
+
+    const shardGeo = new THREE.BoxGeometry(1.4, 2.2, 0.35);
+    for (let k = 0; k < 4; k++) {
+      const shard = new THREE.Mesh(shardGeo, k % 2 === 0 ? a.finMat : a.coamMat);
+      shard.castShadow = true;
+      debrisGroup.add(shard);
+      pieces.push({
+        mesh: shard,
+        localOffsetY: lowerLen - com_height,
+        radialAngle: (k * Math.PI) / 2 + 0.4,
+        vel: new THREE.Vector3(),
+        angVel: new THREE.Vector3(),
+        splashed: false,
+      });
+    }
+
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: 0xff8a24,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const crashFlash = new THREE.Mesh(new THREE.SphereGeometry(3.5, 16, 12), flashMat);
+    debrisGroup.add(crashFlash);
+
     return {
       root,
       deckGroup,
       boosterGroup,
+      debrisGroup,
+      pieces,
+      crashFlash,
+      flashMat,
+      flashLife: 0,
+      broken: false,
       cableMeshes,
       cableMats,
       carriageGroups,
@@ -703,10 +806,17 @@ export class RealisticScene {
   _updateOnboardCamera() {
     const rig = this.rigs?.[0];
     if (!rig) return;
-    rig.boosterGroup.updateMatrixWorld(true);
-    const localY = this.g.length - this.g.com_height - 4.2;
-    this._tmpOnboardPos.set(this.g.radius + 1.25, localY, 1.25).applyMatrix4(rig.boosterGroup.matrixWorld);
-    this._tmpOnboardLook.set(0.2, -this.g.com_height - 8.0, 0.0).applyMatrix4(rig.boosterGroup.matrixWorld);
+    if (rig.broken) {
+      const upper = rig.pieces[0].mesh;
+      upper.updateMatrixWorld(true);
+      this._tmpOnboardPos.set(this.g.radius + 1.25, 2.0, 1.25).applyMatrix4(upper.matrixWorld);
+      this._tmpOnboardLook.set(0.2, -16.0, 0.0).applyMatrix4(upper.matrixWorld);
+    } else {
+      rig.boosterGroup.updateMatrixWorld(true);
+      const localY = this.g.length - this.g.com_height - 4.2;
+      this._tmpOnboardPos.set(this.g.radius + 1.25, localY, 1.25).applyMatrix4(rig.boosterGroup.matrixWorld);
+      this._tmpOnboardLook.set(0.2, -this.g.com_height - 8.0, 0.0).applyMatrix4(rig.boosterGroup.matrixWorld);
+    }
     this.camera.position.copy(this._tmpOnboardPos);
     this.camera.lookAt(this._tmpOnboardLook);
     this.controls.target.copy(this._tmpOnboardLook);
@@ -780,10 +890,72 @@ export class RealisticScene {
     toThreeVec(poseSrc.pos, rig.boosterGroup.position);
     toThreeQuat(poseSrc.quat, rig.boosterGroup.quaternion);
 
-    const engineOn = Boolean(envState.engineOn);
+    const crashed = envState.outcome > 1;
+    if (crashed && !rig.broken) {
+      this._triggerBreakup(rig, envState);
+    } else if (!crashed && rig.broken) {
+      rig.broken = false;
+      rig.boosterGroup.visible = true;
+      rig.debrisGroup.visible = false;
+      rig.flashLife = 0;
+    }
+
+    const engineOn = Boolean(envState.engineOn) && !rig.broken;
     rig.flameGroup.visible = engineOn;
     if (rig.engineLight) {
       rig.engineLight.intensity = engineOn ? 18 + Math.random() * 6 : 0;
+    }
+  }
+
+  _triggerBreakup(rig, envState) {
+    rig.broken = true;
+    rig.boosterGroup.visible = false;
+    rig.debrisGroup.visible = true;
+    rig.boosterGroup.updateMatrixWorld(true);
+
+    const baseVel = toThreeVec(envState.vel, new THREE.Vector3());
+    const q = rig.boosterGroup.quaternion;
+    const splitWorld = this._tmpBase.set(0, this.g.length * 0.52 - this.g.com_height, 0).applyMatrix4(rig.boosterGroup.matrixWorld);
+
+    rig.crashFlash.position.copy(splitWorld);
+    rig.crashFlash.scale.setScalar(1);
+    rig.flashMat.opacity = 0.95;
+    rig.flashLife = 0.55;
+
+    for (let idx = 0; idx < rig.pieces.length; idx++) {
+      const p = rig.pieces[idx];
+      p.splashed = false;
+      p.mesh.position.set(0, p.localOffsetY, 0).applyMatrix4(rig.boosterGroup.matrixWorld);
+      p.mesh.quaternion.copy(q);
+
+      if (idx === 0) {
+        // Upper section kicks up and sideways away from the tower
+        p.vel.copy(baseVel).add(new THREE.Vector3(6.5, 4.5, 5.5));
+        p.angVel.set(0.65, 0.25, -0.85);
+      } else if (idx === 1) {
+        // Lower section kicks opposite and drops faster
+        p.vel.copy(baseVel).add(new THREE.Vector3(-6.0, -2.5, -5.0));
+        p.angVel.set(-0.75, -0.35, 0.9);
+      } else {
+        const ang = p.radialAngle ?? idx;
+        p.vel.copy(baseVel).add(new THREE.Vector3(Math.cos(ang) * 14, 4 + Math.random() * 6, Math.sin(ang) * 14));
+        p.angVel.set((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4);
+      }
+    }
+
+    for (let k = 0; k < 24; k++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 4 + Math.random() * 14;
+      this._spawnParticle(
+        rig.smokePool,
+        splitWorld.x + (Math.random() - 0.5) * 3,
+        splitWorld.y + (Math.random() - 0.5) * 3,
+        splitWorld.z + (Math.random() - 0.5) * 3,
+        Math.cos(ang) * spd,
+        2 + Math.random() * 9,
+        Math.sin(ang) * spd,
+        1.6 + Math.random() * 1.1,
+      );
     }
   }
 
@@ -866,6 +1038,70 @@ export class RealisticScene {
     }
     this._stepParticles(rig.smokePool, dt, 2.2);
     this._stepParticles(rig.sprayPool, dt, -3.5);
+
+    if (rig.broken) {
+      if (rig.flashLife > 0) {
+        rig.flashLife = Math.max(0, rig.flashLife - dt);
+        const f = 1 - rig.flashLife / 0.55;
+        rig.crashFlash.scale.setScalar(1 + f * 3.8);
+        rig.flashMat.opacity = Math.max(0, 0.95 * (1 - f));
+      } else {
+        rig.flashMat.opacity = 0;
+      }
+
+      const dQ = new THREE.Quaternion();
+      const euler = new THREE.Euler();
+      for (const p of rig.pieces) {
+        if (p.mesh.position.y > -1.2) {
+          p.vel.y -= 9.81 * dt;
+          p.mesh.position.addScaledVector(p.vel, dt);
+          euler.set(p.angVel.x * dt, p.angVel.y * dt, p.angVel.z * dt);
+          dQ.setFromEuler(euler);
+          p.mesh.quaternion.multiply(dQ).normalize();
+
+          if (Math.random() < 0.45) {
+            this._spawnParticle(
+              rig.smokePool,
+              p.mesh.position.x,
+              p.mesh.position.y,
+              p.mesh.position.z,
+              (Math.random() - 0.5) * 2,
+              1.5,
+              (Math.random() - 0.5) * 2,
+              1.1,
+            );
+          }
+
+          if (p.mesh.position.y <= -1.2 && !p.splashed) {
+            p.splashed = true;
+            for (let k = 0; k < 16; k++) {
+              const ang = Math.random() * Math.PI * 2;
+              const spd = 4 + Math.random() * 12;
+              this._spawnParticle(
+                rig.sprayPool,
+                p.mesh.position.x + Math.cos(ang) * 1.5,
+                -0.8,
+                p.mesh.position.z + Math.sin(ang) * 1.5,
+                Math.cos(ang) * spd,
+                4 + Math.random() * 9,
+                Math.sin(ang) * spd,
+                1.0 + Math.random() * 0.6,
+              );
+            }
+            p.vel.multiplyScalar(0.35);
+          }
+        } else if (p.mesh.position.y > -20) {
+          p.vel.x *= 0.92;
+          p.vel.z *= 0.92;
+          p.vel.y = Math.max(-2.6, p.vel.y * 0.88 - 1.5 * dt);
+          p.mesh.position.addScaledVector(p.vel, dt);
+          p.angVel.multiplyScalar(0.94);
+          euler.set(p.angVel.x * dt, p.angVel.y * dt, p.angVel.z * dt);
+          dQ.setFromEuler(euler);
+          p.mesh.quaternion.multiply(dQ).normalize();
+        }
+      }
+    }
   }
 
   render(dt = 1 / 60, simRunning = true) {
