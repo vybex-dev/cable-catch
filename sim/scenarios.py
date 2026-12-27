@@ -47,6 +47,7 @@ def sample(cfg, rng: np.random.Generator, n: int, large_error: bool = False) -> 
         t=np.zeros(n),
         settle_clock=np.zeros(n),
         settled_for=np.zeros(n),
+        drag_est=np.zeros((n, 3)),
         aim=aim,
         final_speed=final_speed,
     )

@@ -32,6 +32,7 @@ class State:
     t: np.ndarray              # (N,) s
     settle_clock: np.ndarray   # (N,) s since the last new hook contact
     settled_for: np.ndarray    # (N,) s the settle limits have held
+    drag_est: np.ndarray       # (N, 3) world, estimated aerodynamic drag force (N)
     # Set at reset, then constant.
     aim: np.ndarray            # (N, 2) world x, y the autopilot steers to
     final_speed: np.ndarray    # (N,) m/s planned at the cable plane

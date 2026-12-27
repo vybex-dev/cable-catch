@@ -173,3 +173,47 @@ def test_halving_the_time_step_barely_changes_outcomes(cfg):
     caught = (a.outcome == CAUGHT) & (b.outcome == CAUGHT)
     np.testing.assert_allclose(ra["contact_speed"][caught], rb["contact_speed"][caught], atol=0.05)
     np.testing.assert_allclose(ra["peak_load"][caught], rb["peak_load"][caught], rtol=0.03)
+
+
+def test_autopilot_compensates_extreme_wind_and_straightens(cfg, make_state):
+    """In 20 m/s wind, the autopilot estimates drag, leans past 4 deg within
+    10 deg to hold station, and straightens before touchdown so hooks share load."""
+    sim = Simulator(cfg)
+    state = make_state(height=60.0, sink=8.0)
+    wind = np.array([[cfg["presets"]["extreme"]["mean_wind"], 0.0, 0.0]])
+    hook_above_com = cfg["booster"]["hook_height"] - cfg["booster"]["com_height"]
+    plane = cfg["cables"]["plane_height"]
+
+    tilts_high, tilts_low = [], []
+    action = None
+    for i in range(int(25.0 / sim.dt)):
+        if i % sim.substeps == 0:
+            action = drivers.follow(state, cfg)
+        sim.step(state, action, wind=wind)
+        rot = quat.to_matrix(state.quat)[0]
+        height = state.pos[0, 2] + hook_above_com * rot[2, 2] - plane
+        tilt_deg = float(np.degrees(np.arccos(np.clip(rot[2, 2], -1.0, 1.0))))
+        if 8.0 <= height <= 20.0:
+            tilts_high.append(tilt_deg)
+        elif state.engine_on[0] and height <= 1.0:
+            tilts_low.append(tilt_deg)
+        if state.outcome[0] != RUNNING:
+            break
+
+    assert state.outcome[0] == CAUGHT
+    assert state.drag_est[0, 0] == pytest.approx(49e3, rel=0.05)
+    assert 5.0 < max(tilts_high) <= cfg["autopilot"]["tilt_limit_deg"] + 0.5
+    assert min(tilts_low) < cfg["catch"]["settle_tilt_deg"]
+    assert abs(state.pos[0, 0] + hook_above_com * quat.to_matrix(state.quat)[0, 0, 2]) < 1.0
+
+
+def test_autopilot_holds_station_across_random_extreme_wind(cfg):
+    sim = Simulator(cfg)
+    rng = np.random.default_rng(13)
+    n = 100
+    state = scenarios.sample(cfg, rng, n, large_error=True)
+    angles = rng.uniform(0.0, 2.0 * np.pi, n)
+    speed = cfg["presets"]["extreme"]["mean_wind"]
+    wind = speed * np.stack([np.cos(angles), np.sin(angles), np.zeros(n)], axis=1)
+    drivers.run(sim, state, drivers.follow, wind=wind)
+    assert np.mean(state.outcome == CAUGHT) >= 0.85

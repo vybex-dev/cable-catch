@@ -37,7 +37,7 @@ def follow(state, cfg):
     return track_target(state, target, target_vel)
 
 
-def run(sim, state, driver, max_time=25.0):
+def run(sim, state, driver, max_time=25.0, wind=None):
     """Drive `state` at the control rate until every environment finishes.
 
     Returns a dict of per-environment (N,) results. contact_speed is the
@@ -50,7 +50,7 @@ def run(sim, state, driver, max_time=25.0):
     for i in range(int(max_time / sim.dt)):
         if i % sim.substeps == 0:
             action = driver(state, sim.cfg)
-        info = sim.step(state, action)
+        info = sim.step(state, action, wind=wind)
         contact_speed = np.fmax(contact_speed, np.fmax.reduce(info["landing_speed"], axis=1))
         peak_load = np.maximum(peak_load, info["hook_load"].max(axis=1))
         if (state.outcome != 0).all():

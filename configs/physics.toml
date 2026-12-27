@@ -67,7 +67,12 @@ position_frequency = 0.5        # rad/s
 position_damping = 1.0
 attitude_frequency = 2.5        # rad/s
 attitude_damping = 1.0
-tilt_limit_deg = 4.0
+tilt_limit_deg = 10.0           # total lean limit, including wind compensation
+steering_tilt_limit_deg = 4.0   # position-loop lean limit before wind compensation
+wind_filter_time = 1.0          # s, disturbance observer time constant
+straighten_start_height = 6.0   # m, hook height where touchdown straightening starts
+straighten_end_height = 1.0     # m, hook height where touchdown straightening ends
+straighten_keep_fraction = 0.3  # fraction of lean kept near touchdown
 
 [scenario]                      # all assumed
 aim_error_small = 0.3           # m, standard deviation per axis

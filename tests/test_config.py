@@ -29,3 +29,8 @@ def test_presets_get_harder(cfg):
     for key in ("heave", "roll_deg", "pitch_deg", "mean_wind"):
         values = [p[key] for p in presets]
         assert values == sorted(values)
+
+
+def test_wind_compensation_limits_match_spec(cfg):
+    assert cfg["autopilot"]["tilt_limit_deg"] == pytest.approx(10.0)
+    assert cfg["presets"]["extreme"]["mean_wind"] == pytest.approx(20.0)

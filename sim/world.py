@@ -42,6 +42,7 @@ class Simulator:
         g = cfg["world"]["gravity"]
         n = state.num_envs
         alive = state.outcome == RUNNING
+        was_free = ~state.engaged.any(axis=1)
         wind = np.zeros((n, 3)) if wind is None else wind
 
         cable_pos, cable_vel = cables.step(state.cable_pos, state.cable_vel, action, dt, cfg)
@@ -124,6 +125,16 @@ class Simulator:
         settled_for = np.where(calm, state.settled_for + dt, 0.0)
         settle_clock = np.where(new_contact, 0.0, state.settle_clock + dt)
 
+        # Causal disturbance observer: infer aerodynamic drag from velocity change
+        # minus thrust and gravity while clear of cable contact.
+        free = was_free & ~engaged.any(axis=1) & (penetration <= 0.0).all(axis=1)
+        tau = cfg["autopilot"]["wind_filter_time"]
+        alpha = 1.0 - np.exp(-dt / tau) if tau > 0.0 else 1.0
+        accel_meas = (vel - state.vel) / dt
+        accel_meas[:, 2] += g
+        drag_meas = mass[:, None] * accel_meas - thrust_force
+        drag_est = np.where(free[:, None], (1.0 - alpha) * state.drag_est + alpha * drag_meas, state.drag_est)
+
         # End conditions. Later lines take priority.
         outcome = np.full(n, RUNNING)
         waiting = engaged.any(axis=1) & (settle_clock > c["settle_timeout"])
@@ -138,6 +149,7 @@ class Simulator:
             "cable_pos": cable_pos, "cable_vel": cable_vel, "engaged": engaged,
             "engine_on": engine_on, "outcome": outcome, "t": t,
             "settle_clock": settle_clock, "settled_for": settled_for,
+            "drag_est": drag_est,
         }
         for name, new in updates.items():
             old = getattr(state, name)
