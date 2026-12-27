@@ -1,0 +1,65 @@
+# Physics parameters shared by training and the browser demo.
+# SI units. Values are the design assumptions in docs/spec.md, Part 3.
+# Known conflicts with these values are listed in docs/log.md. They are
+# unchanged here until a fix is approved.
+
+[time]
+physics_rate_hz = 200
+control_rate_hz = 20
+
+[world]
+gravity = 9.81                  # m/s^2
+
+[booster]
+mass_at_capture = 50000.0       # kg
+length = 40.0                   # m
+radius = 2.5                    # m
+hook_count = 4
+hook_spacing_deg = 90.0
+hook_tip_radius = 3.5           # m, from booster axis
+hook_height = 38.0              # m, above booster base
+engine_cutoff_height = 0.5      # m, above the cable plane
+
+[cables]
+plane_height = 30.0             # m, above deck
+travel_min = 1.0                # m, from centre, each on its own side
+travel_max = 12.0               # m
+max_speed = 3.0                 # m/s
+max_accel = 3.0                 # m/s^2
+
+[contact]
+vertical_stiffness = 250000.0   # N/m per hook
+damping = 67000.0               # N s/m per hook
+hook_load_limit = 300000.0      # N per hook
+touchdown_speed_min = 1.5       # m/s, vertical, at hook contact
+touchdown_speed_max = 3.0       # m/s
+body_penetration_limit = 0.1    # m
+
+[sensors]
+delay_min = 0.0                 # s
+delay_max = 0.3                 # s
+
+# Typical peak amplitudes. Game presets, not certified sea states.
+[presets.calm]
+heave = 0.0                     # m
+roll_deg = 0.0
+pitch_deg = 0.0
+mean_wind = 0.0                 # m/s
+
+[presets.moderate]
+heave = 0.5
+roll_deg = 1.0
+pitch_deg = 0.5
+mean_wind = 6.0
+
+[presets.rough]
+heave = 1.0
+roll_deg = 2.5
+pitch_deg = 1.5
+mean_wind = 12.0
+
+[presets.extreme]
+heave = 2.0
+roll_deg = 4.0
+pitch_deg = 2.5
+mean_wind = 20.0

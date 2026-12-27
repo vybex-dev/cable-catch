@@ -1,0 +1,23 @@
+[project]
+name = "cablecatch"
+version = "0.0.1"
+description = "Four ship-mounted cables learn to catch a descending rocket booster"
+readme = "README.md"
+requires-python = "==3.14.*"
+dependencies = [
+    "numpy==2.4.6",   # same version as Pyodide 314.0.8, used by the web demo
+    "torch==2.16.0",
+    "gymnasium==1.4.0",
+    "stable-baselines3==2.9.2",
+    "tensorboard==2.22.0",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
