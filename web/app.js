@@ -124,7 +124,6 @@ const sound = new SoundEngine();
 const worker = new Worker("sim_worker.js", { type: "module" });
 
 function buildCmdRows() {
-function buildCableRows() {
   const rows = CABLE_NAMES.map((name, idx) => {
     const row = document.createElement("div");
     row.className = "cmd-row";
