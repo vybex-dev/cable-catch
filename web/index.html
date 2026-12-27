@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CableCatch — RL Booster Catch Simulator</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600&display=swap">
   <link rel="stylesheet" href="styles.css">
   <script type="importmap">
     {
@@ -227,6 +228,46 @@
     </aside>
   </main>
 
+  <script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const hud = document.createElement("div");
+  hud.id = "cc-hud";
+  hud.innerHTML = `<div class="cc-stat"><b id="cc-h">–</b><span>metres from hooks to cables</span></div>
+    <div class="cc-stat"><b id="cc-v">–</b><span>descent, m/s</span></div>
+    <div class="cc-stat"><div class="cc-hooks">${"<i><u></u></i>".repeat(4)}</div><span>load on each hook</span></div>
+    <label class="cc-pick">Who moves the cables<span id="cc-c"></span></label>
+    <label class="cc-pick">Sea and wind<span id="cc-s"></span></label>
+    <button type="button" id="cc-data" aria-pressed="false">Engineering data</button>`;
+  document.querySelector(".stage").insertBefore(hud, $("loader"));
+  $("cc-c").append($("controller-select"));
+  $("cc-s").append($("preset-select"));
+
+  let open = false, mode = "watch";
+  const layout = () => {
+    document.body.classList.toggle("panel", open || mode !== "watch");
+    $("cc-data").setAttribute("aria-pressed", open);
+    requestAnimationFrame(() => dispatchEvent(new Event("resize")));
+  };
+  $("cc-data").onclick = () => { open = !open; layout(); };
+  document.querySelectorAll("[data-mode]").forEach((b) =>
+    b.addEventListener("click", () => { mode = b.dataset.mode; layout(); }));
+
+  const names = { "Phase 3 Final AI (Seed 2)": "Trained AI", "Predictive Baseline": "Hand-written rule" };
+  setInterval(() => {
+    for (const o of $("controller-select").options) if (names[o.text]) o.text = names[o.text];
+    const t = $("facts").textContent;
+    const h = t.match(/Hooks ([\d.]+) m/), v = t.match(/Sink (-?[\d.]+)/);
+    if (h) $("cc-h").textContent = h[1];
+    if (v) $("cc-v").textContent = Math.abs(v[1]).toFixed(1);
+    const rows = $("cables-body").rows;
+    hud.querySelectorAll("u").forEach((u, i) => {
+      const load = parseFloat(rows[i]?.cells[2]?.textContent) || 0;
+      u.style.height = Math.min(100, load / 3) + "%";
+    });
+  }, 100);
+})();
+</script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

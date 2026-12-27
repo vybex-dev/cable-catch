@@ -784,8 +784,8 @@ export class RealisticScene {
     }
     boosterGroup.add(flameGroup);
 
-    const smokePool = this._createParticlePool(110, a.spriteTex, 0xcfd6dc, 4.4, 0.34);
-    const sprayPool = this._createParticlePool(110, a.spriteTex, 0xe8f4fa, 5.2, 0.28);
+    const smokePool = this._createParticlePool(110, a.spriteTex, 0xcfd6dc, 11, 0.11);
+    const sprayPool = this._createParticlePool(110, a.spriteTex, 0xe8f4fa, 12, 0.1);
     root.add(smokePool.points, sprayPool.points);
 
     // Bisected crash debris (shown when outcome > 1)
