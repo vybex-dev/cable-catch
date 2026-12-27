@@ -1,7 +1,12 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { makeBoosterTexture, makeCableTexture, makeDeckTexture, makeSoftSpriteTexture } from "./textures.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { makeBoosterMaps, makeCableMaps, makeDeckMaps, makeSoftSpriteTexture, makeWaterNormalMap } from "./textures.js";
 
 // Physics is Z-up (x forward, y left, z up). Three.js is Y-up (X right, Y up, Z toward viewer).
 // Right-handed mapping: (px, py, pz) -> (px, pz, -py) and quat (w, x, y, z) -> (x, z, -y, w).
@@ -57,9 +62,9 @@ export class RealisticScene {
     this.elapsedTime = 0;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.95;
+    this.renderer.toneMappingExposure = 0.92;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -76,11 +81,13 @@ export class RealisticScene {
 
     this._setupSkyAndLighting();
     this._buildOcean();
+    this._buildVolumetricRays();
     this._initSharedAssets();
 
     this.rigs = [this._createRig(true), this._createRig(false)];
     this.rigs[1].root.visible = false;
 
+    this._setupPostProcessing();
     this.setCameraPreset("follow");
     this.resize();
   }
@@ -88,6 +95,7 @@ export class RealisticScene {
   _setupSkyAndLighting() {
     const sky = new Sky();
     sky.scale.setScalar(4500);
+    sky.userData.noAO = true;
     this.scene.add(sky);
 
     const uniforms = sky.material.uniforms;
@@ -112,28 +120,122 @@ export class RealisticScene {
     });
     envScene.add(envSky);
     this.scene.environment = pmrem.fromScene(envScene, 0.02).texture;
-    this.scene.environmentIntensity = 0.9;
+    this.scene.environmentIntensity = 0.95;
     pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight(0xcbe8ff, 0x1c3c52, 0.85);
+    const hemi = new THREE.HemisphereLight(0xcbe8ff, 0x1c3c52, 0.82);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff6e8, 2.75);
+    this.sunLight = new THREE.DirectionalLight(0xfff6e8, 2.85);
     this.sunLight.position.copy(this.sunDir).multiplyScalar(140);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
-    this.sunLight.shadow.camera.near = 20;
-    this.sunLight.shadow.camera.far = 280;
-    const d = 56;
+    this.sunLight.shadow.radius = 2.6;
+    this.sunLight.shadow.camera.near = 25;
+    this.sunLight.shadow.camera.far = 260;
+    const d = 52;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
-    this.sunLight.shadow.camera.top = d + 20;
+    this.sunLight.shadow.camera.top = d + 22;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.04;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.035;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
     this.sunLight.target.position.set(0, 22, 0);
+  }
+
+  _buildVolumetricRays() {
+    // Volumetric sun shafts slanted along -sunDir + soft Fresnel edge fade
+    this.volumetricGroup = new THREE.Group();
+    this.volumetricGroup.userData.noAO = true;
+    const rayMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0xfff1d2) },
+        uIntensity: { value: 0.085 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormalW;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vNormalW = normalize(mat3(modelMatrix) * normal);
+          vViewDir = normalize(cameraPosition - wp.xyz);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uIntensity;
+        varying vec2 vUv;
+        varying vec3 vNormalW;
+        varying vec3 vViewDir;
+        void main() {
+          float edge = pow(abs(dot(vNormalW, vViewDir)), 1.7);
+          float vertical = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
+          float alpha = edge * vertical * uIntensity;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    const shaftGeo = new THREE.CylinderGeometry(7, 20, 140, 20, 1, true);
+    const down = new THREE.Vector3(0, -1, 0);
+    const sunDown = this.sunDir.clone().negate().normalize();
+    const qRay = new THREE.Quaternion().setFromUnitVectors(down, sunDown);
+
+    for (const [ox, oy, oz, sx] of [
+      [-18, 62, -14, 1.0],
+      [14, 68, 10, 0.85],
+      [4, 58, -26, 1.15],
+    ]) {
+      const shaft = new THREE.Mesh(shaftGeo, rayMat);
+      shaft.position.set(ox, oy, oz);
+      shaft.quaternion.copy(qRay);
+      shaft.scale.set(sx, 1, sx);
+      shaft.userData.noAO = true;
+      this.volumetricGroup.add(shaft);
+    }
+    this.scene.add(this.volumetricGroup);
+  }
+
+  _setupPostProcessing() {
+    const w = Math.max(1, this.canvas.clientWidth || 800);
+    const h = Math.max(1, this.canvas.clientHeight || 600);
+    this.composer = new EffectComposer(this.renderer);
+    this.renderPass = new RenderPass(this.scene, this.camera);
+    this.composer.addPass(this.renderPass);
+
+    this.gtaoPass = new GTAOPass(this.scene, this.camera, w, h);
+    this.gtaoPass.output = GTAOPass.OUTPUT.Default;
+    this.gtaoPass.blendIntensity = 0.72;
+    this.gtaoPass.updateGtaoMaterial({
+      radius: 1.9,
+      distanceExponent: 1.4,
+      scale: 1.1,
+      samples: 12,
+    });
+    // Exclude sky, flames, crash flash, and volumetric beams from AO depth/normal buffer
+    const origOverride = this.gtaoPass.overrideVisibility.bind(this.gtaoPass);
+    this.gtaoPass.overrideVisibility = () => {
+      origOverride();
+      this.scene.traverse((obj) => {
+        if (obj.userData && obj.userData.noAO) obj.visible = false;
+      });
+    };
+    this.composer.addPass(this.gtaoPass);
+
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.36, 0.52, 0.92);
+    this.composer.addPass(this.bloomPass);
+
+    this.outputPass = new OutputPass();
+    this.composer.addPass(this.outputPass);
   }
 
   _buildOcean() {
@@ -147,11 +249,14 @@ export class RealisticScene {
     const geo = new THREE.PlaneGeometry(1400, 1400, 160, 160);
     geo.rotateX(-Math.PI / 2);
 
+    this.waterNormal = makeWaterNormalMap();
     const mat = new THREE.MeshStandardMaterial({
       color: 0x0b364d,
-      roughness: 0.16,
+      normalMap: this.waterNormal,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: 0.14,
       metalness: 0.35,
-      envMapIntensity: 1.35,
+      envMapIntensity: 1.4,
     });
 
     mat.onBeforeCompile = (shader) => {
@@ -232,31 +337,47 @@ export class RealisticScene {
   }
 
   _initSharedAssets() {
+    const deckMaps = makeDeckMaps();
+    const boosterMaps = makeBoosterMaps();
+    const cableMaps = makeCableMaps();
     this.assets = {
-      deckTex: makeDeckTexture(),
-      boosterTex: makeBoosterTexture(),
-      cableTex: makeCableTexture(),
+      deckMaps,
+      boosterMaps,
+      cableMaps,
       spriteTex: makeSoftSpriteTexture(),
-      hullMat: new THREE.MeshStandardMaterial({ color: 0x1e2c38, roughness: 0.58, metalness: 0.32 }),
+      hullMat: new THREE.MeshStandardMaterial({ color: 0x1e2c38, roughness: 0.54, metalness: 0.36 }),
       stripeMat: new THREE.MeshStandardMaterial({ color: 0xa83b24, roughness: 0.65, metalness: 0.15 }),
-      coamMat: new THREE.MeshStandardMaterial({ color: 0xd98a26, roughness: 0.55, metalness: 0.25 }),
-      superMat: new THREE.MeshStandardMaterial({ color: 0xd8dfe6, roughness: 0.52, metalness: 0.18 }),
-      glassMat: new THREE.MeshStandardMaterial({ color: 0x102838, roughness: 0.08, metalness: 0.85, envMapIntensity: 1.6 }),
-      darkMetal: new THREE.MeshStandardMaterial({ color: 0x364450, roughness: 0.55, metalness: 0.5 }),
-      contMat: new THREE.MeshStandardMaterial({ color: 0xc45a28, roughness: 0.65, metalness: 0.25 }),
-      steelMat: new THREE.MeshStandardMaterial({ color: 0x6c7c89, roughness: 0.42, metalness: 0.72 }),
-      beamMat: new THREE.MeshStandardMaterial({ color: 0x4b5a66, roughness: 0.4, metalness: 0.78 }),
-      beaconMat: new THREE.MeshBasicMaterial({ color: 0xff5a36 }),
-      carriageMat: new THREE.MeshStandardMaterial({ color: 0xe07b28, roughness: 0.45, metalness: 0.45 }),
-      winchMat: new THREE.MeshStandardMaterial({ color: 0x26323c, roughness: 0.4, metalness: 0.8 }),
-      finMat: new THREE.MeshStandardMaterial({ color: 0x4b5862, roughness: 0.38, metalness: 0.78 }),
-      legMat: new THREE.MeshStandardMaterial({ color: 0x1b2126, roughness: 0.65, metalness: 0.3 }),
-      bellMat: new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.32, metalness: 0.88, side: THREE.DoubleSide }),
-      capMat: new THREE.MeshStandardMaterial({ color: 0x222c34, roughness: 0.45, metalness: 0.45 }),
+      coamMat: new THREE.MeshStandardMaterial({ color: 0xd98a26, roughness: 0.52, metalness: 0.28 }),
+      superMat: new THREE.MeshStandardMaterial({ color: 0xd8dfe6, roughness: 0.48, metalness: 0.22 }),
+      glassMat: new THREE.MeshStandardMaterial({ color: 0x102838, roughness: 0.08, metalness: 0.88, envMapIntensity: 1.65 }),
+      darkMetal: new THREE.MeshStandardMaterial({ color: 0x364450, roughness: 0.48, metalness: 0.55 }),
+      contMat: new THREE.MeshStandardMaterial({ color: 0xc45a28, roughness: 0.62, metalness: 0.28 }),
+      steelMat: new THREE.MeshStandardMaterial({ color: 0x6c7c89, roughness: 0.38, metalness: 0.78 }),
+      beamMat: new THREE.MeshStandardMaterial({ color: 0x4b5a66, roughness: 0.36, metalness: 0.82 }),
+      beaconMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 0.55, 0.2), toneMapped: false }),
+      carriageMat: new THREE.MeshStandardMaterial({ color: 0xe07b28, roughness: 0.42, metalness: 0.48 }),
+      winchMat: new THREE.MeshStandardMaterial({ color: 0x26323c, roughness: 0.35, metalness: 0.84 }),
+      finMat: new THREE.MeshStandardMaterial({ color: 0x4b5862, roughness: 0.34, metalness: 0.82 }),
+      legMat: new THREE.MeshStandardMaterial({ color: 0x1b2126, roughness: 0.62, metalness: 0.35 }),
+      bellMat: new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.28, metalness: 0.90, side: THREE.DoubleSide }),
+      capMat: new THREE.MeshStandardMaterial({ color: 0x222c34, roughness: 0.42, metalness: 0.48 }),
     };
-    this.assets.deckMat = new THREE.MeshStandardMaterial({ map: this.assets.deckTex, roughness: 0.84, metalness: 0.18 });
+    this.assets.deckMat = new THREE.MeshStandardMaterial({
+      map: deckMaps.map,
+      normalMap: deckMaps.normalMap,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughnessMap: deckMaps.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.22,
+    });
     this.assets.boosterMat = new THREE.MeshStandardMaterial({
-      map: this.assets.boosterTex, roughness: 0.42, metalness: 0.35, envMapIntensity: 1.0,
+      map: boosterMaps.map,
+      normalMap: boosterMaps.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: boosterMaps.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.38,
+      envMapIntensity: 1.05,
     });
   }
 
@@ -424,7 +545,15 @@ export class RealisticScene {
       if (isX) geo.rotateX(Math.PI / 2);
       else geo.rotateZ(Math.PI / 2);
       const mat = new THREE.MeshStandardMaterial({
-        map: a.cableTex, color: 0xc2ccd4, roughness: 0.35, metalness: 0.85, emissive: 0x000000, emissiveIntensity: 0.45,
+        map: a.cableMaps.map,
+        normalMap: a.cableMaps.normalMap,
+        normalScale: new THREE.Vector2(1.25, 1.25),
+        roughnessMap: a.cableMaps.roughnessMap,
+        roughness: 1.0,
+        color: 0xc2ccd4,
+        metalness: 0.86,
+        emissive: 0x000000,
+        emissiveIntensity: 1.1,
       });
       const cableMesh = new THREE.Mesh(geo, mat);
       cableMesh.castShadow = true;
@@ -568,15 +697,24 @@ export class RealisticScene {
     coreGeo.rotateX(Math.PI);
     coreGeo.translate(0, -3.75, 0);
     const flameCore = new THREE.Mesh(coreGeo, new THREE.MeshBasicMaterial({
-      color: 0xfff5d6, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      color: new THREE.Color(3.4, 2.9, 1.9), transparent: true, opacity: 0.94, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
     }));
+    flameCore.userData.noAO = true;
     const outerGeo = new THREE.ConeGeometry(2.1, 14.5, 20, 1, true);
     outerGeo.rotateX(Math.PI);
     outerGeo.translate(0, -7.25, 0);
     const flameOuter = new THREE.Mesh(outerGeo, new THREE.MeshBasicMaterial({
-      color: 0xff7b1c, transparent: true, opacity: 0.58, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      color: new THREE.Color(2.2, 0.72, 0.14), transparent: true, opacity: 0.56, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
     }));
-    flameGroup.add(flameCore, flameOuter);
+    flameOuter.userData.noAO = true;
+    const volPlumeGeo = new THREE.ConeGeometry(3.8, 18.0, 16, 1, true);
+    volPlumeGeo.rotateX(Math.PI);
+    volPlumeGeo.translate(0, -9.0, 0);
+    const volPlume = new THREE.Mesh(volPlumeGeo, new THREE.MeshBasicMaterial({
+      color: new THREE.Color(1.0, 0.55, 0.25), transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    volPlume.userData.noAO = true;
+    flameGroup.add(flameCore, flameOuter, volPlume);
 
     let engineLight = null;
     if (withDynamicLight) {
@@ -678,13 +816,15 @@ export class RealisticScene {
     }
 
     const flashMat = new THREE.MeshBasicMaterial({
-      color: 0xff8a24,
+      color: new THREE.Color(3.2, 1.35, 0.25),
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const crashFlash = new THREE.Mesh(new THREE.SphereGeometry(3.5, 16, 12), flashMat);
+    crashFlash.userData.noAO = true;
     debrisGroup.add(crashFlash);
 
     return {
@@ -990,6 +1130,9 @@ export class RealisticScene {
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.renderer.setSize(w, h, false);
     }
+    if (this.composer) {
+      this.composer.setSize(w, h);
+    }
     const viewW = this.splitMode ? Math.max(1, w * 0.5) : w;
     this.camera.aspect = viewW / h;
     this.camera.updateProjectionMatrix();
@@ -1107,6 +1250,9 @@ export class RealisticScene {
   render(dt = 1 / 60, simRunning = true) {
     this.elapsedTime += dt;
     this.oceanUniforms.uTime.value = this.elapsedTime;
+    if (this.waterNormal) {
+      this.waterNormal.offset.set(this.elapsedTime * 0.035, this.elapsedTime * 0.02);
+    }
 
     this._stepRigEffects(this.rigs[0], dt, simRunning);
     if (this.splitMode) {
@@ -1130,11 +1276,15 @@ export class RealisticScene {
     const w = this.canvas.clientWidth || this.canvas.width;
     const h = this.canvas.clientHeight || this.canvas.height;
     if (!this.splitMode || !this.rigs[1].active) {
-      this.renderer.setScissorTest(false);
-      this.renderer.setViewport(0, 0, w, h);
       this.rigs[0].root.visible = true;
       this.rigs[1].root.visible = false;
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, w, h);
+      if (this.composer) {
+        this.composer.render(dt);
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
     } else {
       const halfW = Math.floor(w * 0.5);
       this.renderer.setScissorTest(true);
