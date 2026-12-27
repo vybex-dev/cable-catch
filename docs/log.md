@@ -125,3 +125,27 @@ The drag estimate was the true drag lagged by 1 s, which is kinder than a real
 estimator. In 20 m/s wind on a still deck it caught 89% with steady wind and 60%
 with 15% gusts. With extreme ship motion as well it caught 7%.
 
+## 2026-12-28: Phase 3, PPO in calm conditions
+
+### Implementation and checks
+
+- Built self-contained PPO in `ppo/` (`norm.py`, `networks.py`, `buffer.py`, `agent.py`) with separate termination vs truncation GAE bootstrapping, observation normalization (`RunningMeanStd`), linear LR decay, `.pt` checkpoints, `.npz` actor export, and TensorBoard logging.
+- Verified on `Pendulum-v1` via `train.toy` (`-168.6` mean return over 50 eval episodes) and unit tests in `tests/test_ppo.py` (`max |pt - npz| <= 7.15e-07` across saved calm checkpoints).
+- Benchmarked CPU vs MPS on M2 (`train.bench_device`, `2x256` tanh): CPU `1,863.6 ms` vs MPS `1,385.3 ms` per `512x128` rollout+update; rollout inference (`128x512`) is faster on CPU (`119.4 ms` vs `328.8 ms`), so CPU was used for training.
+
+### What went wrong, and the fix
+
+- **Both our PPO and Stable-Baselines3 converged to a `0.0%` miss local optimum on the unmodified calm reward.** With initial Gaussian exploration (`std=1.0`), 95/100 episodes ended quickly in body strikes while moving cables outward to `12.0 m` yielded a higher-return, longer-lived miss (`-11.8` vs `-20.0`), and the 1 m hook catch window was never discovered (`0/200` catches across random/zero baselines and tuning `ent_coef`, `init_log_std`, `gamma`, or `shaping_weight=10`).
+- **Naive mid-window dense tracking caused body strikes.** Pulling directly toward the `3.0 m` mid-window throughout descent leaves only `0.5 m` of body clearance and keeps pulling inward after contact (`116/200` body strikes at update 60).
+- **Fix (`train/wrappers.py`, `SafeDenseTrackingWrapper`):** Added a per-step training wrapper (keeping `env/core.py` and its 5 logged reward terms intact) that scores tracking toward a safe-clearance target (`+3.0 m` extra clearance above `z_hook = 6 m`, closing to the window midpoint near contact, and holding engaged cables) using a wide linear ramp plus a steeper `exp(-0.5 * |err|)` pull near the window (`weight=0.12`).
+
+### Held-out calm results (1,000 scenarios, 75 updates = 4.92M steps, 3 seeds)
+
+| Algo | Seed 0 | Seed 1 | Seed 2 | Mean |
+| --- | ---: | ---: | ---: | ---: |
+| `ours` | 99.2% | 99.5% | 99.9% | **99.53%** |
+| `sb3` | 99.0% | 100.0% | 70.2% | **89.73%** |
+
+`sb3` seed 2 broke into catching later (update 60) and was still climbing (`0.5% -> 25.5% -> 70.2%`) when LR decayed to zero at update 75. Inspecting the best (`#702`, `217.1 kN`, settled in `~0.8 s`) and worst (`#351`, extreme `-3.25 m` aim error with `250 ms` delay) replays in `results/phase3_replays.html` showed no physics or reward exploits.
+
+
