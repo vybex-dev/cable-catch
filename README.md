@@ -6,7 +6,7 @@ recovery but not a replica. "CableCatch" is a working name.
 
 **Status:** Phase 0 (setup). There is no physics or learning code yet.
 
-## Setup (macOS, Apple Silicon)
+## Setup (macOS 14 or later, Apple Silicon)
 
 ```sh
 brew install uv          # once
