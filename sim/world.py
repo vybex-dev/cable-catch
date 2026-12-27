@@ -22,16 +22,16 @@ class Simulator:
         tips = pos[:, None, :] + np.einsum("nij,kj->nki", rotation, self.offsets)
         return contact.to_deck(tips, pose, quat.to_matrix(pose.quat))
 
-    def control_step(self, state: State, action, wind=None) -> dict:
+    def control_step(self, state: State, action, wind=None, cable_speed_scale=1.0) -> dict:
         """Hold one action for a control period. Info covers the whole period."""
         peak_load = np.zeros((state.num_envs, 4))
         for _ in range(self.substeps):
-            info = self.step(state, action, wind=wind)
+            info = self.step(state, action, wind=wind, cable_speed_scale=cable_speed_scale)
             peak_load = np.maximum(peak_load, info["hook_load"])
         info["peak_load"] = peak_load
         return info
 
-    def step(self, state: State, action, wind=None, command=None) -> dict:
+    def step(self, state: State, action, wind=None, command=None, cable_speed_scale=1.0) -> dict:
         """Advance `state` in place by one physics step.
 
         command, if given, is (thrust, gimbal) and replaces the autopilot.
@@ -45,7 +45,9 @@ class Simulator:
         was_free = ~state.engaged.any(axis=1)
         wind = np.zeros((n, 3)) if wind is None else wind
 
-        cable_pos, cable_vel = cables.step(state.cable_pos, state.cable_vel, action, dt, cfg)
+        cable_pos, cable_vel = cables.step(
+            state.cable_pos, state.cable_vel, action, dt, cfg, speed_scale=cable_speed_scale
+        )
 
         rot = quat.to_matrix(state.quat)
         pose0 = self.deck(state.t)

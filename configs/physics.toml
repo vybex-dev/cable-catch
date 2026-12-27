@@ -86,6 +86,43 @@ initial_tilt_std_deg = 0.5
 [sensors]
 delay_min = 0.0                 # s
 delay_max = 0.3                 # s
+pos_noise_std = 0.05            # m
+vel_noise_std = 0.05            # m/s
+tilt_noise_std = 0.005          # unit-vector xy
+roll_noise_std = 0.01           # rad
+omega_noise_std = 0.01          # rad/s
+ship_pos_noise_std = 0.03       # m
+ship_angle_noise_std = 0.005    # rad
+ship_vel_noise_std = 0.02       # m/s
+ship_rate_noise_std = 0.01      # rad/s
+dropout_prob = 0.02             # per control step
+
+[faults]                        # all assumed
+speed_scale = 0.5               # reduced-speed fault multiplier
+lag_time = 0.3                  # s, extra actuator lag fault time constant
+
+[wind]                          # all assumed
+gust_intensity = 0.15           # horizontal sigma / mean_wind
+vertical_gust_intensity = 0.08  # vertical sigma / mean_wind
+length_scale_horizontal = 50.0  # m
+length_scale_vertical = 25.0    # m
+
+[ship]                          # all assumed
+peak_period = 8.0               # s, JONSWAP peak wave period
+gamma = 3.3                     # JONSWAP peak enhancement factor
+num_components = 24
+drift_scale = 0.15              # horizontal drift amplitude relative to heave
+
+[env]
+episode_time_limit = 30.0       # s, truncation limit
+gamma = 0.995                   # discount factor for potential-based shaping
+shaping_weight = 1.0
+hook_weight = 1.0
+catch_reward = 10.0
+fail_penalty = -10.0
+overload_threshold = 0.8        # fraction of hook_load_limit
+overload_weight = 0.1
+action_smooth_weight = 0.01
 
 # Typical peak amplitudes. Game presets, not certified sea states.
 [presets.calm]
