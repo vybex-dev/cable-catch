@@ -65,6 +65,8 @@ const ui = {
   cmdBars: $("cmd-bars"),
   formulaBox: $("formula-box"),
   rewardBox: $("reward-box"),
+  controllerLabel: $("controller-label"),
+  ctrlRows: Array.from(document.querySelectorAll(".ctrl-row")),
 };
 
 const CONTROLLER_EXPLANATIONS = {
@@ -634,6 +636,13 @@ for (const btn of ui.modeButtons) {
     ui.breakCard.hidden = state.mode !== "break";
     ui.playCard.hidden = state.mode !== "play";
     ui.compareCard.hidden = state.mode !== "compare";
+    if (state.mode === "break") ui.breakCard.open = true;
+    if (state.mode === "play") ui.playCard.open = true;
+    if (state.mode === "compare") ui.compareCard.open = true;
+    for (const el of ui.ctrlRows) {
+      el.hidden = state.mode === "compare";
+    }
+    ui.controllerLabel.textContent = state.mode === "play" ? "AI Opponent" : "Controller";
     if (state.mode === "break") {
       syncBreakInputsFromPreset(state.preset);
     }

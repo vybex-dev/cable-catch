@@ -22,18 +22,18 @@
     </div>
 
     <nav class="tabs" aria-label="Demo modes">
-      <button type="button" data-mode="watch" aria-pressed="true">Watch</button>
-      <button type="button" data-mode="play" aria-pressed="false">Play vs AI</button>
-      <button type="button" data-mode="compare" aria-pressed="false">Compare</button>
-      <button type="button" data-mode="break" aria-pressed="false">Break It</button>
+      <button type="button" data-mode="watch" aria-pressed="true" title="Watch a single controller attempt a catch">Watch</button>
+      <button type="button" data-mode="play" aria-pressed="false" title="Control the left cables with your mouse and W/S against the AI on identical physics">Play vs AI</button>
+      <button type="button" data-mode="compare" aria-pressed="false" title="Run two controllers side by side on the exact same scenario">Compare</button>
+      <button type="button" data-mode="break" aria-pressed="false" title="Inject waves, wind, sensor delays/dropouts, and motor faults live">Break It</button>
     </nav>
 
     <div class="transport">
-      <button type="button" id="new-catch-btn" class="primary">New Catch</button>
-      <button type="button" id="play-btn">Pause</button>
-      <button type="button" id="replay-btn">Replay</button>
-      <button type="button" id="speed-btn">Speed 1x</button>
-      <label class="seed-label">
+      <button type="button" id="new-catch-btn" class="primary" title="Advance to a new random scenario seed">New Catch</button>
+      <button type="button" id="play-btn" title="Pause or resume the simulation">Pause</button>
+      <button type="button" id="replay-btn" title="Restart the current seed from t = 0">Replay</button>
+      <button type="button" id="speed-btn" title="Cycle simulation playback speed (1x, 0.25x, 0.5x, 2x)">Speed 1x</button>
+      <label class="seed-label" title="Scenario RNG seed (same seed = identical booster, waves, and wind)">
         Seed
         <input id="seed-input" type="number" min="0" step="1" value="0">
       </label>
@@ -47,14 +47,14 @@
       <div class="hud-top">
         <div id="status-pill" class="status-pill" aria-live="polite">LOADING</div>
         <div class="cam-bar" role="group" aria-label="Camera presets">
-          <button type="button" data-cam="follow" aria-pressed="true">Follow</button>
-          <button type="button" data-cam="overview" aria-pressed="false">Overview</button>
-          <button type="button" data-cam="close" aria-pressed="false">Close-up</button>
-          <button type="button" data-cam="side" aria-pressed="false">Side</button>
-          <button type="button" data-cam="top" aria-pressed="false">Top-Down</button>
-          <button type="button" data-cam="deck" aria-pressed="false">Deck</button>
-          <button type="button" data-cam="onboard" aria-pressed="false">Onboard</button>
-          <button type="button" data-cam="orbit" aria-pressed="false">Slow Orbit</button>
+          <button type="button" data-cam="follow" aria-pressed="true" title="Smoothly tracks the booster toward the catch plane">Follow</button>
+          <button type="button" data-cam="overview" aria-pressed="false" title="Wide view of ship, tower, and descent">Overview</button>
+          <button type="button" data-cam="close" aria-pressed="false" title="Close angle on the 45 m cable catch frame">Close-up</button>
+          <button type="button" data-cam="side" aria-pressed="false" title="Beam-on side profile">Side</button>
+          <button type="button" data-cam="top" aria-pressed="false" title="Vertical view down into the catch frame">Top-Down</button>
+          <button type="button" data-cam="deck" aria-pressed="false" title="Low-angle view from the ship deck looking up">Deck</button>
+          <button type="button" data-cam="onboard" aria-pressed="false" title="Mounted on the booster upper collar looking down past the hooks">Onboard</button>
+          <button type="button" data-cam="orbit" aria-pressed="false" title="Continuous slow orbit around the catch plane">Slow Orbit</button>
         </div>
       </div>
 
@@ -80,133 +80,149 @@
       </div>
     </section>
 
-    <aside class="dock">
-      <section class="card">
-        <h2>Watch Controls</h2>
-        <div class="control-grid">
-          <label for="controller-select">Controller</label>
-          <select id="controller-select"></select>
+    <aside class="dock" aria-label="Mission control panels">
+      <details class="card" open>
+        <summary>Mission Controls</summary>
+        <div class="card-body">
+          <div class="control-grid">
+            <label id="controller-label" for="controller-select" class="ctrl-row" title="Select which policy or baseline runs">Controller</label>
+            <select id="controller-select" class="ctrl-row"></select>
 
-          <label for="preset-select">Sea &amp; Wind</label>
-          <select id="preset-select" autocomplete="off">
-            <option value="calm" selected>Calm</option>
-            <option value="moderate">Moderate</option>
-            <option value="rough">Rough</option>
-            <option value="extreme">Extreme</option>
-          </select>
+            <label for="preset-select" title="Sea wave and wind preset from docs/spec.md">Sea &amp; Wind</label>
+            <select id="preset-select" autocomplete="off">
+              <option value="calm" selected>Calm</option>
+              <option value="moderate">Moderate</option>
+              <option value="rough">Rough</option>
+              <option value="extreme">Extreme</option>
+            </select>
+          </div>
         </div>
-      </section>
+      </details>
 
-      <section id="compare-card" class="card" hidden>
-        <h2>Compare Side by Side</h2>
-        <div class="control-grid" style="margin-bottom:8px">
-          <label for="cmp-left-select">Left</label>
-          <select id="cmp-left-select"></select>
+      <details id="compare-card" class="card" open hidden>
+        <summary>Compare Side by Side</summary>
+        <div class="card-body">
+          <div class="control-grid" style="margin-bottom:8px">
+            <label for="cmp-left-select">Left</label>
+            <select id="cmp-left-select"></select>
 
-          <label for="cmp-right-select">Right</label>
-          <select id="cmp-right-select"></select>
+            <label for="cmp-right-select">Right</label>
+            <select id="cmp-right-select"></select>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th>Left</th>
+                <th>Right</th>
+              </tr>
+            </thead>
+            <tbody id="compare-body" class="num"></tbody>
+          </table>
         </div>
-        <table>
-          <thead>
-            <tr>
-              <th>Metric</th>
-              <th>Left</th>
-              <th>Right</th>
-            </tr>
-          </thead>
-          <tbody id="compare-body" class="num"></tbody>
-        </table>
-      </section>
+      </details>
 
-      <section id="play-card" class="card" hidden>
-        <h2>Play vs AI</h2>
-        <p class="play-hint">Move mouse over the left 3D view or Top-Down pad to aim. Keys <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> widen or narrow cables. Right-drag orbits.</p>
-        <div class="check-row">
-          <label><input id="chk-fair-view" type="checkbox"> Fair View (AI sensor delay &amp; noise)</label>
+      <details id="play-card" class="card" open hidden>
+        <summary>Play vs AI</summary>
+        <div class="card-body">
+          <p class="play-hint">Move mouse over the left 3D view or Top-Down pad to aim. Keys <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> widen or narrow cables. Right-drag orbits.</p>
+          <div class="check-row">
+            <label title="Delays and adds sensor noise to your 3D &amp; Top-Down view to match what the AI sees">
+              <input id="chk-fair-view" type="checkbox"> Fair View (AI sensor delay &amp; noise)
+            </label>
+          </div>
+          <div id="play-readout" class="facts num">Target: (0.00, 0.00) m · Opening ±6.00 m</div>
+          <div id="scorecard" class="scorecard"></div>
         </div>
-        <div id="play-readout" class="facts num">Target: (0.00, 0.00) m · Opening ±3.00 m</div>
-        <div id="scorecard" class="scorecard"></div>
-      </section>
+      </details>
 
-      <section id="break-card" class="card" hidden>
-        <h2>Break It — Disturbances &amp; Faults</h2>
-        <div class="slider-list">
-          <label class="slider-row">
-            <span>Heave <strong id="val-heave" class="num">0.0 m</strong></span>
-            <input id="sl-heave" type="range" min="0" max="2.5" step="0.1" value="0">
-          </label>
-          <label class="slider-row">
-            <span>Roll <strong id="val-roll" class="num">0.0°</strong></span>
-            <input id="sl-roll" type="range" min="0" max="5" step="0.2" value="0">
-          </label>
-          <label class="slider-row">
-            <span>Pitch <strong id="val-pitch" class="num">0.0°</strong></span>
-            <input id="sl-pitch" type="range" min="0" max="3" step="0.1" value="0">
-          </label>
-          <label class="slider-row">
-            <span>Wind <strong id="val-wind" class="num">0 m/s</strong></span>
-            <input id="sl-wind" type="range" min="0" max="25" step="1" value="0">
-          </label>
-          <label class="slider-row">
-            <span>Sensor Delay <strong id="val-delay" class="num">0 ms</strong></span>
-            <input id="sl-delay" type="range" min="0" max="300" step="50" value="0">
-          </label>
+      <details id="break-card" class="card" open hidden>
+        <summary>Break It — Disturbances &amp; Faults</summary>
+        <div class="card-body">
+          <div class="slider-list">
+            <label class="slider-row" title="Vertical ship heave amplitude (m)">
+              <span>Heave <strong id="val-heave" class="num">0.0 m</strong></span>
+              <input id="sl-heave" type="range" min="0" max="2.5" step="0.1" value="0">
+            </label>
+            <label class="slider-row" title="Ship roll amplitude (deg)">
+              <span>Roll <strong id="val-roll" class="num">0.0°</strong></span>
+              <input id="sl-roll" type="range" min="0" max="5" step="0.2" value="0">
+            </label>
+            <label class="slider-row" title="Ship pitch amplitude (deg)">
+              <span>Pitch <strong id="val-pitch" class="num">0.0°</strong></span>
+              <input id="sl-pitch" type="range" min="0" max="3" step="0.1" value="0">
+            </label>
+            <label class="slider-row" title="Mean horizontal wind speed with Dryden gusts (m/s)">
+              <span>Wind <strong id="val-wind" class="num">0 m/s</strong></span>
+              <input id="sl-wind" type="range" min="0" max="25" step="1" value="0">
+            </label>
+            <label class="slider-row" title="Fixed sensor latency injected before the AI sees observations">
+              <span>Sensor Delay <strong id="val-delay" class="num">0 ms</strong></span>
+              <input id="sl-delay" type="range" min="0" max="300" step="50" value="0">
+            </label>
+          </div>
+
+          <div class="check-row">
+            <label title="Gaussian noise on booster and ship sensors"><input id="chk-noise" type="checkbox"> Sensor Noise</label>
+            <label title="2% chance per step of holding stale sensor readings"><input id="chk-dropout" type="checkbox"> Random Dropout</label>
+          </div>
+
+          <div class="fault-grid" aria-label="Per-cable motor faults">
+            <div class="fault-row" title="Fault mode for +x cable actuator"><span>+x</span><select data-fault-cable="0"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
+            <div class="fault-row" title="Fault mode for -x cable actuator"><span>-x</span><select data-fault-cable="1"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
+            <div class="fault-row" title="Fault mode for +y cable actuator"><span>+y</span><select data-fault-cable="2"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
+            <div class="fault-row" title="Fault mode for -y cable actuator"><span>-y</span><select data-fault-cable="3"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" id="btn-blackout" title="Freeze all sensor updates for 1 second">Drop Sensor 1s</button>
+            <button type="button" id="btn-clear-faults" title="Reset motor faults, delay, and dropout">Clear Faults</button>
+          </div>
         </div>
+      </details>
 
-        <div class="check-row">
-          <label><input id="chk-noise" type="checkbox"> Sensor Noise</label>
-          <label><input id="chk-dropout" type="checkbox"> Random Dropout</label>
+      <details class="card" open>
+        <summary>Cable Plane (Top-Down)</summary>
+        <div class="card-body">
+          <canvas id="topdown-canvas" title="Deck-frame view at 45 m height: booster hull, 4 hook tips, and 4 cables"></canvas>
         </div>
+      </details>
 
-        <div class="fault-grid" aria-label="Per-cable motor faults">
-          <div class="fault-row"><span>+x</span><select data-fault-cable="0"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
-          <div class="fault-row"><span>-x</span><select data-fault-cable="1"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
-          <div class="fault-row"><span>+y</span><select data-fault-cable="2"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
-          <div class="fault-row"><span>-y</span><select data-fault-cable="3"><option value="0">OK</option><option value="1">50% Spd</option><option value="2">Lag 0.3s</option><option value="3">Jam</option></select></div>
+      <details class="card" open>
+        <summary>Cable Telemetry</summary>
+        <div class="card-body">
+          <table>
+            <thead>
+              <tr>
+                <th>Cable</th>
+                <th title="Sideways distance from booster axis to cable; catch window is 2.5 to 3.5 m">Clearance</th>
+                <th title="Vertical spring-damper load per hook (300 kN limit)">Hook Load</th>
+              </tr>
+            </thead>
+            <tbody id="cables-body"></tbody>
+          </table>
+          <p id="facts" class="facts num"></p>
         </div>
+      </details>
 
-        <div class="btn-row">
-          <button type="button" id="btn-blackout">Drop Sensor 1s</button>
-          <button type="button" id="btn-clear-faults">Clear Faults</button>
+      <details id="decide-card" class="card" open>
+        <summary>How It Decides</summary>
+        <div class="card-body">
+          <p id="ctrl-summary" class="ctrl-summary"></p>
+
+          <div class="sub-head" title="Current sensed channels from the 35-dim observation vector">Live Inputs (35-dim obs) &amp; Predicted Crossing</div>
+          <div id="decide-inputs" class="decide-grid num"></div>
+
+          <div class="sub-head" title="Normalized cable acceleration commands output by the active controller">4 Cable Commands (accel ∈ [-1, 1])</div>
+          <div id="cmd-bars" class="cmd-bars num"></div>
+
+          <div class="sub-head" title="Instantaneous catch-window geometry and hook spring-damper load">Clearance &amp; Hook Load Formulas</div>
+          <div id="formula-box" class="formula-box num"></div>
+
+          <div class="sub-head" title="Five separate reward components from env/core.py plus PPO critic estimate">Reward Terms (step / cumulative)</div>
+          <div id="reward-box" class="decide-grid num"></div>
         </div>
-      </section>
-
-      <section class="card">
-        <h2>Cable Plane (Top-Down)</h2>
-        <canvas id="topdown-canvas"></canvas>
-      </section>
-
-      <section class="card">
-        <h2>Cable Telemetry</h2>
-        <table>
-          <thead>
-            <tr>
-              <th>Cable</th>
-              <th>Clearance</th>
-              <th>Hook Load</th>
-            </tr>
-          </thead>
-          <tbody id="cables-body"></tbody>
-        </table>
-        <p id="facts" class="facts num"></p>
-      </section>
-
-      <section id="decide-card" class="card">
-        <h2>How It Decides</h2>
-        <p id="ctrl-summary" class="ctrl-summary"></p>
-
-        <div class="sub-head">Live Inputs (35-dim obs) &amp; Predicted Crossing</div>
-        <div id="decide-inputs" class="decide-grid num"></div>
-
-        <div class="sub-head">4 Cable Commands (accel ∈ [-1, 1])</div>
-        <div id="cmd-bars" class="cmd-bars num"></div>
-
-        <div class="sub-head">Clearance &amp; Hook Load Formulas</div>
-        <div id="formula-box" class="formula-box num"></div>
-
-        <div class="sub-head">Reward Terms (step / cumulative)</div>
-        <div id="reward-box" class="decide-grid num"></div>
-      </section>
+      </details>
     </aside>
   </main>
 
