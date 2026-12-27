@@ -1,5 +1,5 @@
 import { RealisticScene } from "./scene.js";
-import { drawTopDown } from "./topdown.js";
+import { drawTopDown, topdownPointerToDeck } from "./topdown.js";
 
 const PYODIDE_BASE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const CABLE_NAMES = ["+x", "-x", "+y", "-y"];
@@ -48,6 +48,14 @@ const ui = {
   faultSelects: Array.from(document.querySelectorAll("[data-fault-cable]")),
   btnBlackout: $("btn-blackout"),
   btnClearFaults: $("btn-clear-faults"),
+  playCard: $("play-card"),
+  chkFairView: $("chk-fair-view"),
+  playReadout: $("play-readout"),
+  scorecard: $("scorecard"),
+  splitDivider: $("split-divider"),
+  splitLabels: $("split-labels"),
+  labelLeft: $("label-left"),
+  labelRight: $("label-right"),
 };
 
 const state = {
@@ -61,12 +69,19 @@ const state = {
   preset: "calm",
   controllerId: "ours_seed2",
   latestEnv: null,
+  latestEnvs: [],
   stepInFlight: false,
   simAcc: 0,
   lastFrameTime: null,
   fpsFrames: 0,
   fpsLastSample: performance.now(),
   fpsValue: 0,
+  fairView: false,
+  usedSlowMo: false,
+  roundRecorded: false,
+  humanTarget: { cx: 0, cy: 0, gap: 6.0 },
+  keysDown: new Set(),
+  scores: [],
   breakCfg: {
     heave: 0,
     rollDeg: 0,
@@ -117,13 +132,17 @@ function populateControllers(controllers) {
   ui.controller.value = state.controllerId;
 }
 
+function allEnvsEnded() {
+  return state.latestEnvs.length > 0 && state.latestEnvs.every((e) => e.outcome !== 0);
+}
+
 function syncPlayButton() {
   if (!state.ready) {
     ui.playBtn.textContent = "Pause";
     ui.playBtn.disabled = true;
     return;
   }
-  const ended = Boolean(state.latestEnv && state.latestEnv.outcome !== 0);
+  const ended = allEnvsEnded();
   ui.playBtn.disabled = ended;
   ui.playBtn.textContent = state.playing && !ended ? "Pause" : "Play";
 }
@@ -166,6 +185,28 @@ function renderBreakControls() {
   });
 }
 
+function activeControllers() {
+  if (state.mode === "play") {
+    return ["human", state.controllerId];
+  }
+  return [state.controllerId];
+}
+
+function renderScorecard() {
+  const rows = state.scores.map((s) => {
+    const row = document.createElement("div");
+    row.className = "score-row";
+    const left = document.createElement("span");
+    left.textContent = `#${s.seed} ${s.preset} | You: ${s.youOutcome} (${s.youPeak}kN) vs AI: ${s.aiOutcome} (${s.aiPeak}kN)`;
+    const right = document.createElement("span");
+    const tags = [s.fairView ? "Fair" : "True", s.slowMo ? "Slow-mo" : "1x+"];
+    right.textContent = tags.join("·");
+    row.append(left, right);
+    return row;
+  });
+  ui.scorecard.replaceChildren(...rows);
+}
+
 function startScenario(seed) {
   if (!state.ready) return;
   state.seed = Math.max(0, Math.floor(Number(seed) || 0));
@@ -174,7 +215,19 @@ function startScenario(seed) {
   state.playing = true;
   state.simAcc = 0;
   state.stepInFlight = false;
+  state.latestEnv = null;
+  state.latestEnvs = [];
+  state.roundRecorded = false;
+  state.usedSlowMo = state.speed < 1.0;
+  state.humanTarget = { cx: 0, cy: 0, gap: 6.0 };
+  ui.playReadout.textContent = `Target: (0.00, 0.00) m · Opening ±6.00 m`;
+
+  const ctrls = activeControllers();
+  const isSplit = ctrls.length > 1;
+  ui.splitDivider.hidden = !isSplit;
+  ui.splitLabels.hidden = !isSplit;
   if (scene3d) {
+    scene3d.setSplitMode(isSplit);
     if (state.mode === "break") {
       scene3d.setWaveParams(state.breakCfg.heave, state.breakCfg.meanWind);
     } else {
@@ -187,7 +240,7 @@ function startScenario(seed) {
     type: "reset",
     seed: state.seed,
     preset: state.preset,
-    controllers: [state.controllerId],
+    controllers: ctrls,
     overrides,
   });
 }
@@ -279,12 +332,44 @@ worker.onmessage = ({ data }) => {
 
   if (data.type === "state") {
     state.stepInFlight = false;
+    state.latestEnvs = data.envs;
     const env = data.envs[0];
     updateTelemetry(env);
-    if (scene3d) scene3d.update(env);
-    drawTopDown(ui.topdownCanvas, env, state.geometry);
+    if (scene3d) {
+      scene3d.update(data.envs, {
+        fairView: state.mode === "play" && state.fairView,
+        humanTarget: state.mode === "play" ? state.humanTarget : null,
+      });
+    }
+    drawTopDown(ui.topdownCanvas, env, state.geometry, {
+      fairView: state.mode === "play" && state.fairView,
+      humanTarget: state.mode === "play" ? state.humanTarget : null,
+    });
+    if (data.envs.length > 1) {
+      const e0 = data.envs[0];
+      const e1 = data.envs[1];
+      const name0 = state.mode === "play" ? "YOU" : e0.controller;
+      const name1 = state.mode === "play" ? "AI" : e1.controller;
+      ui.labelLeft.textContent = `${name0} · ${e0.outcome === 0 ? `${e0.engaged.filter(Boolean).length}/4` : e0.outcomeName.toUpperCase()}`;
+      ui.labelRight.textContent = `${name1} · ${e1.outcome === 0 ? `${e1.engaged.filter(Boolean).length}/4` : e1.outcomeName.toUpperCase()}`;
+    }
     if (data.allDone) {
       state.playing = false;
+      if (state.mode === "play" && !state.roundRecorded && data.envs.length >= 2) {
+        state.roundRecorded = true;
+        state.scores.unshift({
+          seed: state.seed,
+          preset: state.preset,
+          youOutcome: data.envs[0].outcomeName,
+          youPeak: data.envs[0].peakLoad.toFixed(0),
+          aiOutcome: data.envs[1].outcomeName,
+          aiPeak: data.envs[1].peakLoad.toFixed(0),
+          fairView: state.fairView,
+          slowMo: state.usedSlowMo,
+        });
+        state.scores = state.scores.slice(0, 10);
+        renderScorecard();
+      }
     }
     syncPlayButton();
     return;
@@ -310,18 +395,34 @@ function loop(now) {
     ui.fps.textContent = `${state.fpsValue} FPS`;
   }
 
-  if (state.ready && state.playing && state.latestEnv?.outcome === 0) {
+  if (state.mode === "play" && state.ready && state.playing) {
+    const gapRate = 5.5;
+    if (state.keysDown.has("KeyW") || state.keysDown.has("ArrowUp") || state.keysDown.has("Equal")) {
+      state.humanTarget.gap = Math.min(10.0, state.humanTarget.gap + gapRate * dt);
+    }
+    if (state.keysDown.has("KeyS") || state.keysDown.has("ArrowDown") || state.keysDown.has("Minus")) {
+      state.humanTarget.gap = Math.max(1.2, state.humanTarget.gap - gapRate * dt);
+    }
+    ui.playReadout.textContent = `Target: (${state.humanTarget.cx.toFixed(2)}, ${state.humanTarget.cy.toFixed(2)}) m · Opening ±${state.humanTarget.gap.toFixed(2)} m`;
+  }
+
+  const anyRunning = state.latestEnvs.some((e) => e.outcome === 0);
+  if (state.ready && state.playing && anyRunning) {
+    if (state.speed < 1.0) state.usedSlowMo = true;
     const dtCtrl = state.geometry.dt_ctrl;
     state.simAcc = Math.min(state.simAcc + dt * state.speed, dtCtrl * 3);
     if (state.simAcc >= dtCtrl && !state.stepInFlight) {
       state.simAcc -= dtCtrl;
       state.stepInFlight = true;
-      worker.postMessage({ type: "step" });
+      worker.postMessage({
+        type: "step",
+        humanInput: state.mode === "play" ? state.humanTarget : null,
+      });
     }
   }
 
   if (scene3d) {
-    const simActive = state.ready && state.playing && state.latestEnv?.outcome === 0;
+    const simActive = state.ready && state.playing && anyRunning;
     scene3d.render(dt * (simActive ? state.speed : 1), simActive);
   }
   requestAnimationFrame(loop);
@@ -337,7 +438,7 @@ ui.replayBtn.addEventListener("click", () => {
 });
 
 ui.playBtn.addEventListener("click", () => {
-  if (!state.ready || (state.latestEnv && state.latestEnv.outcome !== 0)) return;
+  if (!state.ready || allEnvsEnded()) return;
   state.playing = !state.playing;
   syncPlayButton();
 });
@@ -362,12 +463,44 @@ for (const btn of ui.modeButtons) {
       b.setAttribute("aria-pressed", String(b === btn));
     }
     ui.breakCard.hidden = state.mode !== "break";
+    ui.playCard.hidden = state.mode !== "play";
     if (state.mode === "break") {
       syncBreakInputsFromPreset(state.preset);
     }
     startScenario(state.seed);
   });
 }
+
+ui.chkFairView.addEventListener("change", () => {
+  state.fairView = ui.chkFairView.checked;
+});
+
+ui.sceneCanvas.addEventListener("pointermove", (e) => {
+  if (state.mode !== "play" || !scene3d) return;
+  const pt = scene3d.screenToCablePlane(e.clientX, e.clientY);
+  if (pt) {
+    state.humanTarget.cx = pt.cx;
+    state.humanTarget.cy = pt.cy;
+  }
+});
+
+ui.topdownCanvas.addEventListener("pointermove", (e) => {
+  if (state.mode !== "play") return;
+  const pt = topdownPointerToDeck(ui.topdownCanvas, e.clientX, e.clientY);
+  if (pt) {
+    state.humanTarget.cx = pt.cx;
+    state.humanTarget.cy = pt.cy;
+  }
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) return;
+  state.keysDown.add(e.code);
+});
+
+window.addEventListener("keyup", (e) => {
+  state.keysDown.delete(e.code);
+});
 
 function sendLiveFault(payload) {
   if (!state.ready) return;

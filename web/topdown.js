@@ -5,7 +5,20 @@ const OUTWARD = [
   [0, -1],
 ];
 
-export function drawTopDown(canvas, envState, g) {
+export function topdownPointerToDeck(canvas, clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const span = 8.5;
+  const k = Math.min(rect.width, rect.height) / (2 * span);
+  const cx = (clientX - rect.left - rect.width / 2) / k;
+  const cy = -(clientY - rect.top - rect.height / 2) / k;
+  return {
+    cx: Math.max(-8.5, Math.min(8.5, cx)),
+    cy: Math.max(-8.5, Math.min(8.5, cy)),
+  };
+}
+
+export function drawTopDown(canvas, envState, g, opts = {}) {
   if (!canvas || !envState || !g) return;
   const rect = canvas.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -41,11 +54,11 @@ export function drawTopDown(canvas, envState, g) {
   ctx.fillText("+x →", W - 34, H / 2 - 5);
   ctx.fillText("+y ↑", W / 2 + 6, 13);
 
-  // Booster cross-section at cable plane
-  const [cx, cy, spans] = envState.axisAtPlane;
+  const view = opts.fairView && envState.sensed ? envState.sensed : envState;
+  const [cx, cy, spans] = view.axisAtPlane;
   const [bx, by] = P(cx, cy);
   ctx.fillStyle = spans ? "rgba(217, 227, 234, 0.18)" : "rgba(217, 227, 234, 0.04)";
-  ctx.strokeStyle = "#8ca5b5";
+  ctx.strokeStyle = opts.fairView ? "#f5b942" : "#8ca5b5";
   ctx.lineWidth = 1.25;
   ctx.setLineDash(spans ? [] : [4, 4]);
   ctx.beginPath();
@@ -54,7 +67,7 @@ export function drawTopDown(canvas, envState, g) {
   ctx.stroke();
 
   // Catch window outer guide ring (hook_tip_radius)
-  ctx.strokeStyle = "rgba(76, 201, 240, 0.25)";
+  ctx.strokeStyle = "rgba(76, 201, 240, 0.28)";
   ctx.setLineDash([3, 3]);
   ctx.beginPath();
   ctx.arc(bx, by, g.hook_tip_radius * k, 0, Math.PI * 2);
@@ -74,7 +87,7 @@ export function drawTopDown(canvas, envState, g) {
     ctx.lineTo(...P(nx * d + Math.abs(ny) * span, ny * d + Math.abs(nx) * span));
     ctx.stroke();
 
-    const tip = envState.hookTipsDeck[i];
+    const tip = view.hookTipsDeck[i];
     const [tx, ty] = P(tip[0], tip[1]);
     ctx.strokeStyle = on ? "#4cd97b" : "#4cc9f0";
     ctx.lineWidth = 2;
@@ -87,5 +100,21 @@ export function drawTopDown(canvas, envState, g) {
     ctx.beginPath();
     ctx.arc(tx, ty, 4, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // Human target reticle (Play mode)
+  if (opts.humanTarget) {
+    const [hx, hy] = P(opts.humanTarget.cx, opts.humanTarget.cy);
+    ctx.strokeStyle = "rgba(76, 201, 240, 0.85)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(
+      hx - opts.humanTarget.gap * k,
+      hy - opts.humanTarget.gap * k,
+      opts.humanTarget.gap * 2 * k,
+      opts.humanTarget.gap * 2 * k,
+    );
+    ctx.beginPath();
+    ctx.arc(hx, hy, 4, 0, Math.PI * 2);
+    ctx.stroke();
   }
 }

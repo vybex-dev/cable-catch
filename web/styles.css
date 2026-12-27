@@ -232,6 +232,71 @@ canvas:focus-visible {
   backdrop-filter: blur(4px);
 }
 
+.split-divider {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  width: 2px;
+  background: color-mix(in srgb, var(--accent) 55%, var(--line));
+  pointer-events: none;
+}
+
+.split-labels {
+  position: absolute;
+  inset-block-start: 52px;
+  inset-inline: 12px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  pointer-events: none;
+}
+
+.split-badge {
+  justify-self: start;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  border: 1px solid var(--line);
+}
+
+.play-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--panel-alt);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.scorecard {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 130px;
+  overflow-y: auto;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+.score-row {
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: var(--panel-alt);
+  border: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;

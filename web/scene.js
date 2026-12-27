@@ -38,13 +38,16 @@ export class RealisticScene {
   constructor(canvas, geometry) {
     this.canvas = canvas;
     this.g = geometry;
+    this.splitMode = false;
     this.camMode = "follow";
     this.followTarget = new THREE.Vector3(0, geometry.plane_height + 10, 0);
     this.prevFollowTarget = this.followTarget.clone();
     this.latestDesiredTarget = this.followTarget.clone();
     this._tmpBase = new THREE.Vector3();
     this._tmpDelta = new THREE.Vector3();
-    this.presetName = "calm";
+    this._raycaster = new THREE.Raycaster();
+    this._plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -geometry.plane_height);
+    this._hitPt = new THREE.Vector3();
     this.elapsedTime = 0;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -65,25 +68,13 @@ export class RealisticScene {
     this.controls.minDistance = 10;
     this.controls.maxPolarAngle = Math.PI * 0.495;
 
-    // 1. Daylight sky, sun, shadows and reflective materials
     this._setupSkyAndLighting();
-
-    // 2. Animated ocean, rougher for harsher presets
     this._buildOcean();
+    this._initSharedAssets();
 
-    // 3. Ship hull, deck markings, bridge, and steel lattice towers + 5. Cables/carriages
-    this.deckGroup = new THREE.Group();
-    this.scene.add(this.deckGroup);
-    this._buildShipAndTowers();
-    this._buildCablesAndCarriages();
+    this.rigs = [this._createRig(true), this._createRig(false)];
+    this.rigs[1].root.visible = false;
 
-    // 4. Detailed booster + 6. Layered flame, glow, smoke and deck spray
-    this.boosterGroup = new THREE.Group();
-    this.scene.add(this.boosterGroup);
-    this._buildBooster();
-    this._buildFlameAndParticles();
-
-    // 7. Default closer follow camera
     this.setCameraPreset("follow");
     this.resize();
   }
@@ -100,13 +91,12 @@ export class RealisticScene {
     uniforms.mieDirectionalG.value = 0.82;
 
     const sunVec = new THREE.Vector3();
-    const phi = THREE.MathUtils.degToRad(90 - 34); // 34 deg sun elevation
+    const phi = THREE.MathUtils.degToRad(90 - 34);
     const theta = THREE.MathUtils.degToRad(142);
     sunVec.setFromSphericalCoords(1, phi, theta);
     uniforms.sunPosition.value.copy(sunVec);
     this.sunDir = sunVec.clone().normalize();
 
-    // Generate PBR environment reflection cubemap directly from the daylight sky
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envScene = new THREE.Scene();
     const envSky = new Sky();
@@ -176,7 +166,6 @@ export class RealisticScene {
           float waveHeight(vec2 p, out vec2 grad) {
             float h = 0.0;
             grad = vec2(0.0);
-            // 4 directional swells for natural maritime sea state
             vec2 dirs[4];
             dirs[0] = normalize(vec2(0.85, 0.52));
             dirs[1] = normalize(vec2(-0.55, 0.83));
@@ -224,7 +213,6 @@ export class RealisticScene {
           `#include <color_fragment>
           float distFade = 1.0 - smoothstep(140.0, 620.0, length(vWorldPos.xz));
           float crestFoam = smoothstep(0.76 - uFoam * 0.25, 0.98, vWaveCrest) * uFoam * 0.72 * distFade;
-          // Subtle hull wake collar
           float hullDist = length(vec2(vWorldPos.x * 0.45, vWorldPos.z * 0.9));
           float wake = smoothstep(19.0, 14.0, hullDist) * smoothstep(11.0, 14.5, hullDist) * 0.35;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.91, 0.95), clamp(crestFoam + wake, 0.0, 0.85));`
@@ -237,11 +225,47 @@ export class RealisticScene {
     this.scene.add(ocean);
   }
 
-  _buildShipAndTowers() {
-    const M = this.g.travel_max; // 12 m
-    const planeH = this.g.plane_height; // 45 m
+  _initSharedAssets() {
+    this.assets = {
+      deckTex: makeDeckTexture(),
+      boosterTex: makeBoosterTexture(),
+      cableTex: makeCableTexture(),
+      spriteTex: makeSoftSpriteTexture(),
+      hullMat: new THREE.MeshStandardMaterial({ color: 0x1e2c38, roughness: 0.58, metalness: 0.32 }),
+      stripeMat: new THREE.MeshStandardMaterial({ color: 0xa83b24, roughness: 0.65, metalness: 0.15 }),
+      coamMat: new THREE.MeshStandardMaterial({ color: 0xd98a26, roughness: 0.55, metalness: 0.25 }),
+      superMat: new THREE.MeshStandardMaterial({ color: 0xd8dfe6, roughness: 0.52, metalness: 0.18 }),
+      glassMat: new THREE.MeshStandardMaterial({ color: 0x102838, roughness: 0.08, metalness: 0.85, envMapIntensity: 1.6 }),
+      darkMetal: new THREE.MeshStandardMaterial({ color: 0x364450, roughness: 0.55, metalness: 0.5 }),
+      contMat: new THREE.MeshStandardMaterial({ color: 0xc45a28, roughness: 0.65, metalness: 0.25 }),
+      steelMat: new THREE.MeshStandardMaterial({ color: 0x6c7c89, roughness: 0.42, metalness: 0.72 }),
+      beamMat: new THREE.MeshStandardMaterial({ color: 0x4b5a66, roughness: 0.4, metalness: 0.78 }),
+      beaconMat: new THREE.MeshBasicMaterial({ color: 0xff5a36 }),
+      carriageMat: new THREE.MeshStandardMaterial({ color: 0xe07b28, roughness: 0.45, metalness: 0.45 }),
+      winchMat: new THREE.MeshStandardMaterial({ color: 0x26323c, roughness: 0.4, metalness: 0.8 }),
+      finMat: new THREE.MeshStandardMaterial({ color: 0x4b5862, roughness: 0.38, metalness: 0.78 }),
+      legMat: new THREE.MeshStandardMaterial({ color: 0x1b2126, roughness: 0.65, metalness: 0.3 }),
+      bellMat: new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.32, metalness: 0.88, side: THREE.DoubleSide }),
+      capMat: new THREE.MeshStandardMaterial({ color: 0x222c34, roughness: 0.45, metalness: 0.45 }),
+    };
+    this.assets.deckMat = new THREE.MeshStandardMaterial({ map: this.assets.deckTex, roughness: 0.84, metalness: 0.18 });
+    this.assets.boosterMat = new THREE.MeshStandardMaterial({
+      map: this.assets.boosterTex, roughness: 0.42, metalness: 0.35, envMapIntensity: 1.0,
+    });
+  }
 
-    // 3a. Marine hull (x: -36..+44 m, beam: 34 m)
+  _createRig(withDynamicLight) {
+    const root = new THREE.Group();
+    this.scene.add(root);
+    const deckGroup = new THREE.Group();
+    const boosterGroup = new THREE.Group();
+    root.add(deckGroup, boosterGroup);
+
+    const M = this.g.travel_max;
+    const planeH = this.g.plane_height;
+    const a = this.assets;
+
+    // Hull & Deck
     const hullShape = new THREE.Shape();
     hullShape.moveTo(-36, -15.5);
     hullShape.lineTo(24, -15.5);
@@ -251,157 +275,93 @@ export class RealisticScene {
     hullShape.closePath();
 
     const hullGeo = new THREE.ExtrudeGeometry(hullShape, {
-      depth: 5.5,
-      bevelEnabled: true,
-      bevelThickness: 0.7,
-      bevelSize: 0.7,
-      bevelSegments: 2,
+      depth: 5.5, bevelEnabled: true, bevelThickness: 0.7, bevelSize: 0.7, bevelSegments: 2,
     });
-    hullGeo.rotateX(Math.PI / 2); // shape XY -> XZ, depth downwards (-Y)
-    const hullMat = new THREE.MeshStandardMaterial({ color: 0x1e2c38, roughness: 0.58, metalness: 0.32 });
-    const hull = new THREE.Mesh(hullGeo, hullMat);
+    hullGeo.rotateX(Math.PI / 2);
+    const hull = new THREE.Mesh(hullGeo, a.hullMat);
     hull.position.y = -0.35;
     hull.castShadow = true;
     hull.receiveShadow = true;
-    this.deckGroup.add(hull);
+    deckGroup.add(hull);
 
-    // Boot-top orange/oxide waterline stripe
     const stripeGeo = new THREE.ExtrudeGeometry(hullShape, { depth: 1.3, bevelEnabled: false });
     stripeGeo.rotateX(Math.PI / 2);
-    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xa83b24, roughness: 0.65, metalness: 0.15 });
-    const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+    const stripe = new THREE.Mesh(stripeGeo, a.stripeMat);
     stripe.scale.set(1.006, 1, 1.006);
     stripe.position.y = -3.6;
-    this.deckGroup.add(stripe);
+    deckGroup.add(stripe);
 
-    // 3b. Deck surface with catch markings at z = 0
-    const deckTex = makeDeckTexture();
-    const deckGeo = new THREE.BoxGeometry(34, 0.4, 30);
-    const deckMat = new THREE.MeshStandardMaterial({
-      map: deckTex,
-      roughness: 0.84,
-      metalness: 0.18,
-    });
-    const deckPad = new THREE.Mesh(deckGeo, deckMat);
+    const deckPad = new THREE.Mesh(new THREE.BoxGeometry(34, 0.4, 30), a.deckMat);
     deckPad.position.set(-4, -0.1, 0);
     deckPad.receiveShadow = true;
-    this.deckGroup.add(deckPad);
+    deckGroup.add(deckPad);
 
-    // Gunwale safety coaming along deck edge
-    const coamMat = new THREE.MeshStandardMaterial({ color: 0xd98a26, roughness: 0.55, metalness: 0.25 });
     const sideCoamGeo = new THREE.BoxGeometry(58, 0.75, 0.45);
     for (const zSide of [-15.2, 15.2]) {
-      const c = new THREE.Mesh(sideCoamGeo, coamMat);
+      const c = new THREE.Mesh(sideCoamGeo, a.coamMat);
       c.position.set(-6, 0.35, zSide);
       c.castShadow = true;
-      this.deckGroup.add(c);
+      deckGroup.add(c);
     }
 
-    // 3c. Bridge & Superstructure forward (+x = +27..+37 m, well clear of booster)
+    // Bridge
     const bridgeGroup = new THREE.Group();
     bridgeGroup.position.set(30, 0, 0);
-    const superMat = new THREE.MeshStandardMaterial({ color: 0xd8dfe6, roughness: 0.52, metalness: 0.18 });
-    const glassMat = new THREE.MeshStandardMaterial({
-      color: 0x102838,
-      roughness: 0.08,
-      metalness: 0.85,
-      envMapIntensity: 1.6,
-    });
-    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x364450, roughness: 0.55, metalness: 0.5 });
-
-    const lowerHouse = new THREE.Mesh(new THREE.BoxGeometry(9.5, 6.2, 18), superMat);
+    const lowerHouse = new THREE.Mesh(new THREE.BoxGeometry(9.5, 6.2, 18), a.superMat);
     lowerHouse.position.y = 3.1;
     lowerHouse.castShadow = true;
     lowerHouse.receiveShadow = true;
-    bridgeGroup.add(lowerHouse);
-
-    const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(7.2, 4.2, 14), superMat);
+    const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(7.2, 4.2, 14), a.superMat);
     upperDeck.position.set(0.4, 8.3, 0);
     upperDeck.castShadow = true;
-    bridgeGroup.add(upperDeck);
-
-    const bridgeCab = new THREE.Mesh(new THREE.BoxGeometry(6.2, 3.0, 20), superMat);
+    const bridgeCab = new THREE.Mesh(new THREE.BoxGeometry(6.2, 3.0, 20), a.superMat);
     bridgeCab.position.set(-0.2, 11.8, 0);
     bridgeCab.castShadow = true;
-    bridgeGroup.add(bridgeCab);
-
-    const bridgeWin = new THREE.Mesh(new THREE.BoxGeometry(6.4, 1.4, 19.2), glassMat);
+    const bridgeWin = new THREE.Mesh(new THREE.BoxGeometry(6.4, 1.4, 19.2), a.glassMat);
     bridgeWin.position.set(-0.3, 12.1, 0);
-    bridgeGroup.add(bridgeWin);
-
-    // Radar mast & communications domes
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.45, 7.5, 10), darkMetal);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.45, 7.5, 10), a.darkMetal);
     mast.position.set(0.5, 17.0, 0);
-    mast.castShadow = true;
-    bridgeGroup.add(mast);
-
-    const radarBar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 3.8), superMat);
+    const radarBar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 3.8), a.superMat);
     radarBar.position.set(0.5, 20.6, 0);
-    bridgeGroup.add(radarBar);
-
+    bridgeGroup.add(lowerHouse, upperDeck, bridgeCab, bridgeWin, mast, radarBar);
     for (const zOff of [-3.2, 3.2]) {
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.95, 14, 12), superMat);
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.95, 14, 12), a.superMat);
       dome.position.set(0.8, 14.1, zOff);
       bridgeGroup.add(dome);
     }
+    deckGroup.add(bridgeGroup);
 
-    // Aft equipment containers (port/starboard edges)
-    const contMat = new THREE.MeshStandardMaterial({ color: 0xc45a28, roughness: 0.65, metalness: 0.25 });
     for (const zOff of [-12.2, 12.2]) {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(8, 2.8, 3.0), contMat);
+      const box = new THREE.Mesh(new THREE.BoxGeometry(8, 2.8, 3.0), a.contMat);
       box.position.set(-28, 1.4, zOff);
       box.castShadow = true;
       box.receiveShadow = true;
-      this.deckGroup.add(box);
+      deckGroup.add(box);
     }
-    this.deckGroup.add(bridgeGroup);
 
-    // 3d. Four Steel Lattice Catch Towers at corners (±12, ±12) using InstancedMesh
-    const steelMat = new THREE.MeshStandardMaterial({
-      color: 0x6c7c89,
-      roughness: 0.42,
-      metalness: 0.72,
-    });
-    const corners = [
-      [M, M],
-      [-M, M],
-      [-M, -M],
-      [M, -M],
-    ];
+    // Steel lattice towers (InstancedMesh)
+    const corners = [[M, M], [-M, M], [-M, -M], [M, -M]];
     const towerHalf = 1.15;
     const bays = 9;
     const bayH = planeH / bays;
-
-    // Collect transform matrices for legs, girts, and diagonal X-braces across all 4 towers
     const matrices = [];
     const dummy = new THREE.Object3D();
     const up = new THREE.Vector3(0, 1, 0);
-    const addStrut = (a, b, r) => {
-      const dir = new THREE.Vector3().subVectors(b, a);
+    const addStrut = (pA, pB, r) => {
+      const dir = new THREE.Vector3().subVectors(pB, pA);
       const len = dir.length();
-      const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
-      dummy.position.copy(mid);
+      dummy.position.addVectors(pA, pB).multiplyScalar(0.5);
       dummy.quaternion.setFromUnitVectors(up, dir.normalize());
       dummy.scale.set(r, len, r);
       dummy.updateMatrix();
       matrices.push(dummy.matrix.clone());
     };
-
     for (const [cx, cy] of corners) {
       const base = toThreeVec([cx, cy, 0]);
-      const legOffsets = [
-        [-towerHalf, -towerHalf],
-        [towerHalf, -towerHalf],
-        [towerHalf, towerHalf],
-        [-towerHalf, towerHalf],
-      ];
-      // 4 vertical corner legs per tower
+      const legOffsets = [[-towerHalf, -towerHalf], [towerHalf, -towerHalf], [towerHalf, towerHalf], [-towerHalf, towerHalf]];
       for (const [ox, oz] of legOffsets) {
-        const p0 = new THREE.Vector3(base.x + ox, 0, base.z + oz);
-        const p1 = new THREE.Vector3(base.x + ox, planeH + 2.0, base.z + oz);
-        addStrut(p0, p1, 0.22);
+        addStrut(new THREE.Vector3(base.x + ox, 0, base.z + oz), new THREE.Vector3(base.x + ox, planeH + 2.0, base.z + oz), 0.22);
       }
-      // Horizontal girts + diagonal braces per bay
       for (let b = 0; b < bays; b++) {
         const y0 = b * bayH;
         const y1 = (b + 1) * bayH;
@@ -412,23 +372,19 @@ export class RealisticScene {
           const b0 = new THREE.Vector3(base.x + ox1, y0, base.z + oz1);
           const a1 = new THREE.Vector3(base.x + ox0, y1, base.z + oz0);
           const b1 = new THREE.Vector3(base.x + ox1, y1, base.z + oz1);
-          addStrut(a1, b1, 0.13); // girt
-          addStrut(b % 2 === 0 ? a0 : b0, b % 2 === 0 ? b1 : a1, 0.10); // diagonal brace
+          addStrut(a1, b1, 0.13);
+          addStrut(b % 2 === 0 ? a0 : b0, b % 2 === 0 ? b1 : a1, 0.10);
         }
       }
     }
-
-    const unitCyl = new THREE.CylinderGeometry(1, 1, 1, 8);
-    const towerInst = new THREE.InstancedMesh(unitCyl, steelMat, matrices.length);
+    const towerInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 8), a.steelMat, matrices.length);
     towerInst.castShadow = true;
     towerInst.receiveShadow = true;
     matrices.forEach((m, i) => towerInst.setMatrixAt(i, m));
     towerInst.instanceMatrix.needsUpdate = true;
-    this.deckGroup.add(towerInst);
+    deckGroup.add(towerInst);
 
-    // Top perimeter gantry rails at plane_height (where motor carriages travel)
     const span = M * 2;
-    const beamMat = new THREE.MeshStandardMaterial({ color: 0x4b5a66, roughness: 0.4, metalness: 0.78 });
     const railX = new THREE.BoxGeometry(span + 2.4, 0.95, 1.1);
     const railZ = new THREE.BoxGeometry(1.1, 0.95, span + 2.4);
     for (const r of [
@@ -437,267 +393,209 @@ export class RealisticScene {
       { geo: railZ, p: [M, 0, planeH] },
       { geo: railZ, p: [-M, 0, planeH] },
     ]) {
-      const m = new THREE.Mesh(r.geo, beamMat);
+      const m = new THREE.Mesh(r.geo, a.beamMat);
       toThreeVec(r.p, m.position);
       m.castShadow = true;
       m.receiveShadow = true;
-      this.deckGroup.add(m);
+      deckGroup.add(m);
     }
-
-    // Tower top warning beacons
     const beaconGeo = new THREE.SphereGeometry(0.32, 10, 8);
-    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff5a36 });
     for (const [cx, cy] of corners) {
-      const b = new THREE.Mesh(beaconGeo, beaconMat);
+      const b = new THREE.Mesh(beaconGeo, a.beaconMat);
       toThreeVec([cx, cy, planeH + 2.4], b.position);
-      this.deckGroup.add(b);
+      deckGroup.add(b);
     }
-  }
 
-  _buildCablesAndCarriages() {
-    const M = this.g.travel_max;
-    const span = M * 2;
-    const cableTex = makeCableTexture();
-
-    this.cableMeshes = [];
-    this.cableMats = [];
-    this.carriageGroups = []; // [cableIdx][0 or 1]
-
+    // Cables & Carriages
+    const cableMeshes = [];
+    const cableMats = [];
+    const carriageGroups = [];
     const carriageBodyGeo = new THREE.BoxGeometry(1.5, 1.25, 1.5);
     const winchGeo = new THREE.CylinderGeometry(0.45, 0.45, 1.0, 12);
-    const carriageMat = new THREE.MeshStandardMaterial({ color: 0xe07b28, roughness: 0.45, metalness: 0.45 });
-    const winchMat = new THREE.MeshStandardMaterial({ color: 0x26323c, roughness: 0.4, metalness: 0.8 });
-
     for (let i = 0; i < 4; i++) {
-      const isX = i < 2; // +x, -x cables span along physics y (Three Z)
+      const isX = i < 2;
       const geo = new THREE.CylinderGeometry(0.20, 0.20, span, 14);
-      if (isX) {
-        geo.rotateX(Math.PI / 2);
-      } else {
-        geo.rotateZ(Math.PI / 2);
-      }
-
+      if (isX) geo.rotateX(Math.PI / 2);
+      else geo.rotateZ(Math.PI / 2);
       const mat = new THREE.MeshStandardMaterial({
-        map: cableTex,
-        color: 0xc2ccd4,
-        roughness: 0.35,
-        metalness: 0.85,
-        emissive: 0x000000,
-        emissiveIntensity: 0.45,
+        map: a.cableTex, color: 0xc2ccd4, roughness: 0.35, metalness: 0.85, emissive: 0x000000, emissiveIntensity: 0.45,
       });
       const cableMesh = new THREE.Mesh(geo, mat);
       cableMesh.castShadow = true;
-      this.deckGroup.add(cableMesh);
-      this.cableMeshes.push(cableMesh);
-      this.cableMats.push(mat);
+      deckGroup.add(cableMesh);
+      cableMeshes.push(cableMesh);
+      cableMats.push(mat);
 
-      // Two visible rail carriages on opposite gantry beams for each cable
       const pair = [];
       for (const side of [-1, 1]) {
         const cg = new THREE.Group();
-        const body = new THREE.Mesh(carriageBodyGeo, carriageMat);
+        const body = new THREE.Mesh(carriageBodyGeo, a.carriageMat);
         body.castShadow = true;
         cg.add(body);
-
-        const drum = new THREE.Mesh(winchGeo, winchMat);
+        const drum = new THREE.Mesh(winchGeo, a.winchMat);
         drum.position.y = 0.65;
         if (isX) drum.rotation.z = Math.PI / 2;
         else drum.rotation.x = Math.PI / 2;
         cg.add(drum);
-
         cg.userData.side = side;
         cg.userData.isX = isX;
-        this.deckGroup.add(cg);
+        deckGroup.add(cg);
         pair.push(cg);
       }
-      this.carriageGroups.push(pair);
+      carriageGroups.push(pair);
     }
-  }
 
-  _buildBooster() {
+    // Human target ring on deck cable plane (visible in Play vs AI mode)
+    const targetRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.7, 3.3, 36),
+      new THREE.MeshBasicMaterial({ color: 0x4cc9f0, transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
+    );
+    targetRing.rotation.x = -Math.PI / 2;
+    targetRing.position.y = planeH + 0.08;
+    targetRing.visible = false;
+    deckGroup.add(targetRing);
+
+    // Detailed Booster
     const { radius, length, com_height, hook_height, hook_tip_radius } = this.g;
-    const hullTex = makeBoosterTexture();
+    const hullMesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 32), a.boosterMat);
+    hullMesh.position.y = length / 2 - com_height;
+    hullMesh.castShadow = true;
+    hullMesh.receiveShadow = true;
+    boosterGroup.add(hullMesh);
 
-    // Main cylindrical fuselage
-    const hullGeo = new THREE.CylinderGeometry(radius, radius, length, 32);
-    const hullMat = new THREE.MeshStandardMaterial({
-      map: hullTex,
-      roughness: 0.42,
-      metalness: 0.35,
-      envMapIntensity: 1.0,
-    });
-    const hull = new THREE.Mesh(hullGeo, hullMat);
-    hull.position.y = length / 2 - com_height;
-    hull.castShadow = true;
-    hull.receiveShadow = true;
-    this.boosterGroup.add(hull);
-
-    // Rounded aerodynamic nose / forward dome
-    const capGeo = new THREE.SphereGeometry(radius, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
-    const capMat = new THREE.MeshStandardMaterial({ color: 0x222c34, roughness: 0.45, metalness: 0.45 });
-    const cap = new THREE.Mesh(capGeo, capMat);
+    const cap = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      a.capMat,
+    );
     cap.scale.set(1, 0.55, 1);
     cap.position.y = length - com_height;
     cap.castShadow = true;
-    this.boosterGroup.add(cap);
+    boosterGroup.add(cap);
 
-    // 4 Titanium Grid Fins near top (at 45 deg offsets so they sit cleanly between the 4 hooks)
-    const finMat = new THREE.MeshStandardMaterial({ color: 0x4b5862, roughness: 0.38, metalness: 0.78 });
     const finY = length - com_height - 3.6;
     const finBoxGeo = new THREE.BoxGeometry(2.3, 0.28, 1.8);
     const finRimGeo = new THREE.BoxGeometry(2.4, 0.4, 0.18);
     for (let k = 0; k < 4; k++) {
-      const angle = Math.PI / 4 + (k * Math.PI) / 2;
       const finHolder = new THREE.Group();
       finHolder.position.y = finY;
-      finHolder.rotation.y = angle;
-
-      const pad = new THREE.Mesh(finBoxGeo, finMat);
+      finHolder.rotation.y = Math.PI / 4 + (k * Math.PI) / 2;
+      const pad = new THREE.Mesh(finBoxGeo, a.finMat);
       pad.position.set(radius + 1.15, 0, 0);
       pad.castShadow = true;
       finHolder.add(pad);
-
       for (const zOff of [-0.85, 0, 0.85]) {
-        const rib = new THREE.Mesh(finRimGeo, finMat);
+        const rib = new THREE.Mesh(finRimGeo, a.finMat);
         rib.position.set(radius + 1.15, 0, zOff);
         finHolder.add(rib);
       }
-      this.boosterGroup.add(finHolder);
+      boosterGroup.add(finHolder);
     }
 
-    // 4 Clear Catch Hooks at hook_height - com_height along +x, -x, +y, -y
-    this.hookMats = [];
+    const hookMats = [];
     const hookY = hook_height - com_height;
     const armLen = hook_tip_radius - radius + 0.35;
     const armCenter = (radius + hook_tip_radius) / 2 - 0.12;
-
     for (let i = 0; i < 4; i++) {
       const [nx, ny] = OUTWARD[i];
       const hg = new THREE.Group();
       const mat = new THREE.MeshStandardMaterial({
-        color: 0x3ec6f0,
-        roughness: 0.3,
-        metalness: 0.65,
-        emissive: 0x000000,
-        emissiveIntensity: 0.35,
+        color: 0x3ec6f0, roughness: 0.3, metalness: 0.65, emissive: 0x000000, emissiveIntensity: 0.35,
       });
-      this.hookMats.push(mat);
-
+      hookMats.push(mat);
       const isX = Math.abs(nx) > 0.5;
-      const armGeo = isX
-        ? new THREE.BoxGeometry(armLen, 0.62, 0.55)
-        : new THREE.BoxGeometry(0.55, 0.62, armLen);
-      const arm = new THREE.Mesh(armGeo, mat);
+      const arm = new THREE.Mesh(
+        isX ? new THREE.BoxGeometry(armLen, 0.62, 0.55) : new THREE.BoxGeometry(0.55, 0.62, armLen),
+        mat,
+      );
       toThreeVec([nx * armCenter, ny * armCenter, hookY], arm.position);
       arm.castShadow = true;
-      hg.add(arm);
-
-      // Diagonal underside support gusset
-      const gussetGeo = isX
-        ? new THREE.BoxGeometry(armLen * 0.72, 0.38, 0.42)
-        : new THREE.BoxGeometry(0.42, 0.38, armLen * 0.72);
-      const gusset = new THREE.Mesh(gussetGeo, mat);
+      const gusset = new THREE.Mesh(
+        isX ? new THREE.BoxGeometry(armLen * 0.72, 0.38, 0.42) : new THREE.BoxGeometry(0.42, 0.38, armLen * 0.72),
+        mat,
+      );
       toThreeVec([nx * (radius + 0.45), ny * (radius + 0.45), hookY - 0.58], gusset.position);
       if (isX) gusset.rotation.z = nx * 0.55;
       else gusset.rotation.x = ny * 0.55;
-      hg.add(gusset);
-
-      // Upturned tip stop at hook_tip_radius
-      const tipGeo = new THREE.BoxGeometry(0.28, 0.9, 0.55);
-      const tip = new THREE.Mesh(tipGeo, mat);
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.9, 0.55), mat);
       if (!isX) tip.rotation.y = Math.PI / 2;
       toThreeVec([nx * hook_tip_radius, ny * hook_tip_radius, hookY + 0.35], tip.position);
-      hg.add(tip);
-
-      this.boosterGroup.add(hg);
+      hg.add(arm, gusset, tip);
+      boosterGroup.add(hg);
     }
 
-    // 4 Stowed lower aero strakes / landing leg fairings
-    const legMat = new THREE.MeshStandardMaterial({ color: 0x1b2126, roughness: 0.65, metalness: 0.3 });
     const legGeo = new THREE.BoxGeometry(0.45, 7.2, 0.85);
     for (let k = 0; k < 4; k++) {
-      const a = Math.PI / 4 + (k * Math.PI) / 2;
-      const leg = new THREE.Mesh(legGeo, legMat);
-      leg.position.set(Math.cos(a) * (radius + 0.1), -com_height + 4.0, Math.sin(a) * (radius + 0.1));
-      leg.rotation.y = -a;
+      const ang = Math.PI / 4 + (k * Math.PI) / 2;
+      const leg = new THREE.Mesh(legGeo, a.legMat);
+      leg.position.set(Math.cos(ang) * (radius + 0.1), -com_height + 4.0, Math.sin(ang) * (radius + 0.1));
+      leg.rotation.y = -ang;
       leg.castShadow = true;
-      this.boosterGroup.add(leg);
+      boosterGroup.add(leg);
     }
 
-    // 9 Sculpted Engine Nozzles (1 center + 8 outer ring) at base (-com_height)
-    const bellPts = [
+    const bellGeo = new THREE.LatheGeometry([
       new THREE.Vector2(0.18, 0.0),
       new THREE.Vector2(0.32, -0.35),
       new THREE.Vector2(0.44, -0.95),
       new THREE.Vector2(0.48, -1.25),
-    ];
-    const bellGeo = new THREE.LatheGeometry(bellPts, 14);
-    const bellMat = new THREE.MeshStandardMaterial({
-      color: 0x2b3036,
-      roughness: 0.32,
-      metalness: 0.88,
-      side: THREE.DoubleSide,
-    });
+    ], 14);
     const baseY = -com_height;
-    const centerBell = new THREE.Mesh(bellGeo, bellMat);
+    const centerBell = new THREE.Mesh(bellGeo, a.bellMat);
     centerBell.position.y = baseY;
-    this.boosterGroup.add(centerBell);
+    boosterGroup.add(centerBell);
     for (let k = 0; k < 8; k++) {
-      const a = (k * Math.PI) / 4;
-      const bell = new THREE.Mesh(bellGeo, bellMat);
-      bell.position.set(Math.cos(a) * 1.45, baseY, Math.sin(a) * 1.45);
-      this.boosterGroup.add(bell);
+      const ang = (k * Math.PI) / 4;
+      const bell = new THREE.Mesh(bellGeo, a.bellMat);
+      bell.position.set(Math.cos(ang) * 1.45, baseY, Math.sin(ang) * 1.45);
+      boosterGroup.add(bell);
     }
-  }
 
-  _buildFlameAndParticles() {
-    const baseY = -this.g.com_height - 1.1;
-
-    // 6a. Layered engine flame (inner white-hot core + outer amber shock plume)
-    this.flameGroup = new THREE.Group();
-    this.flameGroup.position.y = baseY;
-
+    // Flame & Particles
+    const flameGroup = new THREE.Group();
+    flameGroup.position.y = -com_height - 1.1;
     const coreGeo = new THREE.ConeGeometry(1.15, 7.5, 18, 1, true);
     coreGeo.rotateX(Math.PI);
     coreGeo.translate(0, -3.75, 0);
-    this.coreMat = new THREE.MeshBasicMaterial({
-      color: 0xfff5d6,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.flameCore = new THREE.Mesh(coreGeo, this.coreMat);
-    this.flameGroup.add(this.flameCore);
-
+    const flameCore = new THREE.Mesh(coreGeo, new THREE.MeshBasicMaterial({
+      color: 0xfff5d6, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    }));
     const outerGeo = new THREE.ConeGeometry(2.1, 14.5, 20, 1, true);
     outerGeo.rotateX(Math.PI);
     outerGeo.translate(0, -7.25, 0);
-    this.outerMat = new THREE.MeshBasicMaterial({
-      color: 0xff7b1c,
-      transparent: true,
-      opacity: 0.58,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.flameOuter = new THREE.Mesh(outerGeo, this.outerMat);
-    this.flameGroup.add(this.flameOuter);
+    const flameOuter = new THREE.Mesh(outerGeo, new THREE.MeshBasicMaterial({
+      color: 0xff7b1c, transparent: true, opacity: 0.58, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    flameGroup.add(flameCore, flameOuter);
 
-    // Dynamic engine glow light
-    this.engineLight = new THREE.PointLight(0xff8e36, 18, 70, 1.4);
-    this.engineLight.position.set(0, -3.5, 0);
-    this.flameGroup.add(this.engineLight);
+    let engineLight = null;
+    if (withDynamicLight) {
+      engineLight = new THREE.PointLight(0xff8e36, 18, 70, 1.4);
+      engineLight.position.set(0, -3.5, 0);
+      flameGroup.add(engineLight);
+    }
+    boosterGroup.add(flameGroup);
 
-    this.boosterGroup.add(this.flameGroup);
+    const smokePool = this._createParticlePool(110, a.spriteTex, 0xcfd6dc, 4.4, 0.34);
+    const sprayPool = this._createParticlePool(110, a.spriteTex, 0xe8f4fa, 5.2, 0.28);
+    root.add(smokePool.points, sprayPool.points);
 
-    // 6b. Pre-allocated particle pools (exhaust smoke + deck/ocean spray)
-    const sprite = makeSoftSpriteTexture();
-    this.smokePool = this._createParticlePool(110, sprite, 0xcfd6dc, 4.4, 0.34);
-    this.sprayPool = this._createParticlePool(110, sprite, 0xe8f4fa, 5.2, 0.28);
-    this.scene.add(this.smokePool.points);
-    this.scene.add(this.sprayPool.points);
+    return {
+      root,
+      deckGroup,
+      boosterGroup,
+      cableMeshes,
+      cableMats,
+      carriageGroups,
+      hookMats,
+      flameGroup,
+      flameCore,
+      flameOuter,
+      engineLight,
+      smokePool,
+      sprayPool,
+      targetRing,
+      active: false,
+    };
   }
 
   _createParticlePool(count, map, color, size, opacity) {
@@ -705,17 +603,10 @@ export class RealisticScene {
     const vel = new Float32Array(count * 3);
     const life = new Float32Array(count);
     for (let i = 0; i < count; i++) pos[i * 3 + 1] = -999;
-
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     const mat = new THREE.PointsMaterial({
-      map,
-      color,
-      size,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-      sizeAttenuation: true,
+      map, color, size, transparent: true, opacity, depthWrite: false, sizeAttenuation: true,
     });
     const points = new THREE.Points(geo, mat);
     points.frustumCulled = false;
@@ -754,8 +645,12 @@ export class RealisticScene {
     pool.geo.attributes.position.needsUpdate = true;
   }
 
+  setSplitMode(enabled) {
+    this.splitMode = Boolean(enabled);
+    this.resize();
+  }
+
   setSeaPreset(name) {
-    this.presetName = name;
     const p = SEA_PARAMS[name] || SEA_PARAMS.calm;
     this.oceanUniforms.uWaveAmp.value = p.amp;
     this.oceanUniforms.uChop.value = p.chop;
@@ -788,10 +683,32 @@ export class RealisticScene {
     this.controls.update();
   }
 
-  update(envState) {
-    if (!envState) return;
-    toThreeVec(envState.deckPos, this.deckGroup.position);
-    toThreeQuat(envState.deckQuat, this.deckGroup.quaternion);
+  screenToCablePlane(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const halfW = this.splitMode ? rect.width * 0.5 : rect.width;
+    const localX = clientX - rect.left;
+    if (this.splitMode && localX > halfW) return null;
+    const ndcX = (localX / halfW) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this._raycaster.setFromCamera({ x: ndcX, y: ndcY }, this.camera);
+    if (!this._raycaster.ray.intersectPlane(this._plane, this._hitPt)) return null;
+    // Map Three.js (X, Z) back to physics deck (x, y)
+    return {
+      cx: THREE.MathUtils.clamp(this._hitPt.x, -8.5, 8.5),
+      cy: THREE.MathUtils.clamp(-this._hitPt.z, -8.5, 8.5),
+    };
+  }
+
+  _updateRig(rig, envState, viewOverride = null, humanTarget = null) {
+    if (!envState) {
+      rig.active = false;
+      return;
+    }
+    rig.active = true;
+    const poseSrc = viewOverride || envState;
+    toThreeVec(poseSrc.deckPos, rig.deckGroup.position);
+    toThreeQuat(poseSrc.deckQuat, rig.deckGroup.quaternion);
 
     const planeH = this.g.plane_height;
     const M = this.g.travel_max;
@@ -800,54 +717,69 @@ export class RealisticScene {
     for (let i = 0; i < 4; i++) {
       const [nx, ny] = OUTWARD[i];
       const d = envState.cables[i];
-      toThreeVec([nx * d, ny * d, planeH], this.cableMeshes[i].position);
-
-      const pair = this.carriageGroups[i];
-      for (const cg of pair) {
+      toThreeVec([nx * d, ny * d, planeH], rig.cableMeshes[i].position);
+      for (const cg of rig.carriageGroups[i]) {
         const s = cg.userData.side;
         const px = cg.userData.isX ? nx * d : s * M;
         const py = cg.userData.isX ? s * M : ny * d;
         toThreeVec([px, py, planeH], cg.position);
       }
-
       const on = envState.engaged[i];
       const loadFrac = Math.min(1, envState.tensions[i] / limitKn);
       if (on) {
-        this.cableMats[i].color.setHex(loadFrac > 0.8 ? 0xff7052 : 0x52e088);
-        this.cableMats[i].emissive.setHex(loadFrac > 0.8 ? 0x551100 : 0x0b401e);
-        this.hookMats[i].color.setHex(0x52e088);
-        this.hookMats[i].emissive.setHex(0x0d4022);
+        rig.cableMats[i].color.setHex(loadFrac > 0.8 ? 0xff7052 : 0x52e088);
+        rig.cableMats[i].emissive.setHex(loadFrac > 0.8 ? 0x551100 : 0x0b401e);
+        rig.hookMats[i].color.setHex(0x52e088);
+        rig.hookMats[i].emissive.setHex(0x0d4022);
       } else {
-        this.cableMats[i].color.setHex(0xd2dbe2);
-        this.cableMats[i].emissive.setHex(0x000000);
-        this.hookMats[i].color.setHex(0x3ec6f0);
-        this.hookMats[i].emissive.setHex(0x000000);
+        rig.cableMats[i].color.setHex(0xd2dbe2);
+        rig.cableMats[i].emissive.setHex(0x000000);
+        rig.hookMats[i].color.setHex(0x3ec6f0);
+        rig.hookMats[i].emissive.setHex(0x000000);
       }
     }
 
-    toThreeVec(envState.pos, this.boosterGroup.position);
-    toThreeQuat(envState.quat, this.boosterGroup.quaternion);
+    if (humanTarget) {
+      rig.targetRing.visible = true;
+      rig.targetRing.position.set(humanTarget.cx, planeH + 0.08, -humanTarget.cy);
+      const s = humanTarget.gap / 3.0;
+      rig.targetRing.scale.set(s, s, 1);
+    } else {
+      rig.targetRing.visible = false;
+    }
+
+    toThreeVec(poseSrc.pos, rig.boosterGroup.position);
+    toThreeQuat(poseSrc.quat, rig.boosterGroup.quaternion);
 
     const engineOn = Boolean(envState.engineOn);
-    this.flameGroup.visible = engineOn;
-    this.engineLight.intensity = engineOn ? 18 + Math.random() * 6 : 0;
+    rig.flameGroup.visible = engineOn;
+    if (rig.engineLight) {
+      rig.engineLight.intensity = engineOn ? 18 + Math.random() * 6 : 0;
+    }
+  }
 
-    // Update follow target toward the booster hooks / catch plane intersection
-    const hookWorldY = this.boosterGroup.position.y + (this.g.hook_height - this.g.com_height);
-    const desiredY = THREE.MathUtils.lerp(planeH, Math.max(planeH - 2, hookWorldY), 0.45);
+  update(envs, opts = {}) {
+    const env0 = Array.isArray(envs) ? envs[0] : envs;
+    const env1 = Array.isArray(envs) ? envs[1] : null;
+    if (!env0) return;
+
+    const fairView = Boolean(opts.fairView && env0.sensed);
+    this._updateRig(this.rigs[0], env0, fairView ? env0.sensed : null, opts.humanTarget ?? null);
+    this._updateRig(this.rigs[1], env1, null, null);
+
+    const hookWorldY = this.rigs[0].boosterGroup.position.y + (this.g.hook_height - this.g.com_height);
+    const desiredY = THREE.MathUtils.lerp(this.g.plane_height, Math.max(this.g.plane_height - 2, hookWorldY), 0.45);
     this.latestDesiredTarget.set(
-      this.boosterGroup.position.x * 0.65,
+      this.rigs[0].boosterGroup.position.x * 0.65,
       desiredY,
-      this.boosterGroup.position.z * 0.65,
+      this.rigs[0].boosterGroup.position.z * 0.65,
     );
-    if (envState.t === 0 && this.camMode === "follow") {
+    if (env0.t === 0 && this.camMode === "follow") {
       this._tmpDelta.subVectors(this.latestDesiredTarget, this.followTarget);
       this.followTarget.copy(this.latestDesiredTarget);
       this.camera.position.add(this._tmpDelta);
       this.controls.target.add(this._tmpDelta);
     }
-    this.latestEngineOn = engineOn;
-    this.latestHookHeight = envState.hookHeight;
   }
 
   resize() {
@@ -857,26 +789,24 @@ export class RealisticScene {
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.renderer.setSize(w, h, false);
     }
-    this.camera.aspect = w / h;
+    const viewW = this.splitMode ? Math.max(1, w * 0.5) : w;
+    this.camera.aspect = viewW / h;
     this.camera.updateProjectionMatrix();
   }
 
-  render(dt = 1 / 60, simRunning = true) {
-    this.elapsedTime += dt;
-    this.oceanUniforms.uTime.value = this.elapsedTime;
-
-    if (this.flameGroup.visible) {
+  _stepRigEffects(rig, dt, simRunning) {
+    if (!rig.active) return;
+    if (rig.flameGroup.visible) {
       const f1 = 0.88 + Math.random() * 0.25;
       const f2 = 0.92 + Math.random() * 0.2;
-      this.flameCore.scale.set(f2, f1, f2);
-      this.flameOuter.scale.set(f2, 0.9 + Math.random() * 0.28, f2);
-
+      rig.flameCore.scale.set(f2, f1, f2);
+      rig.flameOuter.scale.set(f2, 0.9 + Math.random() * 0.28, f2);
       if (simRunning) {
-        this.boosterGroup.updateMatrixWorld(true);
-        const basePos = this._tmpBase.set(0, -this.g.com_height - 2.0, 0).applyMatrix4(this.boosterGroup.matrixWorld);
+        rig.boosterGroup.updateMatrixWorld(true);
+        const basePos = this._tmpBase.set(0, -this.g.com_height - 2.0, 0).applyMatrix4(rig.boosterGroup.matrixWorld);
         for (let k = 0; k < 2; k++) {
           this._spawnParticle(
-            this.smokePool,
+            rig.smokePool,
             basePos.x + (Math.random() - 0.5) * 2.2,
             basePos.y - Math.random() * 2.5,
             basePos.z + (Math.random() - 0.5) * 2.2,
@@ -886,14 +816,13 @@ export class RealisticScene {
             1.4 + Math.random() * 0.9,
           );
         }
-        // Deck & water blast spray when booster plume approaches deck
         if (basePos.y < 36) {
-          const deckY = Math.max(0.6, this.deckGroup.position.y + 0.5);
+          const deckY = Math.max(0.6, rig.deckGroup.position.y + 0.5);
           for (let k = 0; k < 2; k++) {
             const ang = Math.random() * Math.PI * 2;
             const spd = 9 + Math.random() * 14;
             this._spawnParticle(
-              this.sprayPool,
+              rig.sprayPool,
               basePos.x + Math.cos(ang) * 2.0,
               deckY + Math.random() * 1.4,
               basePos.z + Math.sin(ang) * 2.0,
@@ -906,9 +835,18 @@ export class RealisticScene {
         }
       }
     }
+    this._stepParticles(rig.smokePool, dt, 2.2);
+    this._stepParticles(rig.sprayPool, dt, -3.5);
+  }
 
-    this._stepParticles(this.smokePool, dt, 2.2);
-    this._stepParticles(this.sprayPool, dt, -3.5);
+  render(dt = 1 / 60, simRunning = true) {
+    this.elapsedTime += dt;
+    this.oceanUniforms.uTime.value = this.elapsedTime;
+
+    this._stepRigEffects(this.rigs[0], dt, simRunning);
+    if (this.splitMode) {
+      this._stepRigEffects(this.rigs[1], dt, simRunning);
+    }
 
     if (this.camMode === "follow" && this.latestDesiredTarget) {
       this.prevFollowTarget.copy(this.followTarget);
@@ -920,6 +858,32 @@ export class RealisticScene {
     }
 
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+
+    const w = this.canvas.clientWidth || this.canvas.width;
+    const h = this.canvas.clientHeight || this.canvas.height;
+    if (!this.splitMode || !this.rigs[1].active) {
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, w, h);
+      this.rigs[0].root.visible = true;
+      this.rigs[1].root.visible = false;
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      const halfW = Math.floor(w * 0.5);
+      this.renderer.setScissorTest(true);
+
+      this.renderer.setViewport(0, 0, halfW, h);
+      this.renderer.setScissor(0, 0, halfW, h);
+      this.rigs[0].root.visible = true;
+      this.rigs[1].root.visible = false;
+      this.renderer.render(this.scene, this.camera);
+
+      this.renderer.setViewport(halfW, 0, w - halfW, h);
+      this.renderer.setScissor(halfW, 0, w - halfW, h);
+      this.rigs[0].root.visible = false;
+      this.rigs[1].root.visible = true;
+      this.renderer.render(this.scene, this.camera);
+
+      this.renderer.setScissorTest(false);
+    }
   }
 }

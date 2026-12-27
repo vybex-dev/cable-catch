@@ -23,7 +23,7 @@
 
     <nav class="tabs" aria-label="Demo modes">
       <button type="button" data-mode="watch" aria-pressed="true">Watch</button>
-      <button type="button" data-mode="play" disabled title="Coming in Step 3">Play vs AI</button>
+      <button type="button" data-mode="play" aria-pressed="false">Play vs AI</button>
       <button type="button" data-mode="compare" disabled title="Coming in Step 4">Compare</button>
       <button type="button" data-mode="break" aria-pressed="false">Break It</button>
     </nav>
@@ -52,6 +52,12 @@
           <button type="button" data-cam="close" aria-pressed="false">Cable Close-up</button>
           <button type="button" data-cam="side" aria-pressed="false">Side</button>
         </div>
+      </div>
+
+      <div id="split-divider" class="split-divider" hidden></div>
+      <div id="split-labels" class="split-labels" hidden>
+        <div class="split-badge" id="label-left">LEFT</div>
+        <div class="split-badge" id="label-right">RIGHT</div>
       </div>
 
       <div class="hud-bottom">
@@ -85,6 +91,16 @@
             <option value="extreme">Extreme</option>
           </select>
         </div>
+      </section>
+
+      <section id="play-card" class="card" hidden>
+        <h2>Play vs AI</h2>
+        <p class="play-hint">Move mouse over the left 3D view or Top-Down pad to aim. Keys <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> widen or narrow cables. Right-drag orbits.</p>
+        <div class="check-row">
+          <label><input id="chk-fair-view" type="checkbox"> Fair View (AI sensor delay &amp; noise)</label>
+        </div>
+        <div id="play-readout" class="facts num">Target: (0.00, 0.00) m · Opening ±3.00 m</div>
+        <div id="scorecard" class="scorecard"></div>
       </section>
 
       <section id="break-card" class="card" hidden>
