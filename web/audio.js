@@ -9,15 +9,15 @@ export class SoundEngine {
     this.prevEngaged = [false, false, false, false];
   }
 
-  unlock() {
+  unlock(onReady = null) {
     if (this.started) {
       if (this.ctx && this.ctx.state === "suspended") {
-        this.ctx.resume().catch(() => {});
+        this.ctx.resume().then(() => { if (onReady) onReady(); }).catch(() => {});
       }
-      return;
+      return this.ctx?.state === "running";
     }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
+    if (!AudioCtx) return false;
 
     this.ctx = new AudioCtx();
     this.master = this.ctx.createGain();
@@ -99,6 +99,12 @@ export class SoundEngine {
     this.motorOsc.start();
 
     this.started = true;
+    if (this.ctx.state === "suspended") {
+      this.ctx.resume().then(() => { if (onReady) onReady(); }).catch(() => {});
+    } else if (onReady) {
+      onReady();
+    }
+    return this.ctx.state === "running";
   }
 
   setMuted(muted) {

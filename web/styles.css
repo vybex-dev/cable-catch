@@ -252,6 +252,11 @@ canvas:focus-visible {
   pointer-events: none;
 }
 
+.split-divider[hidden],
+.split-labels[hidden] {
+  display: none;
+}
+
 .split-labels {
   position: absolute;
   inset-block-start: 52px;

@@ -510,21 +510,26 @@ export class RealisticScene {
       hookMats.push(mat);
       const isX = Math.abs(nx) > 0.5;
       const arm = new THREE.Mesh(
-        isX ? new THREE.BoxGeometry(armLen, 0.62, 0.55) : new THREE.BoxGeometry(0.55, 0.62, armLen),
+        isX ? new THREE.BoxGeometry(armLen, 0.52, 0.55) : new THREE.BoxGeometry(0.55, 0.52, armLen),
         mat,
       );
-      toThreeVec([nx * armCenter, ny * armCenter, hookY], arm.position);
+      toThreeVec([nx * armCenter, ny * armCenter, hookY + 0.26], arm.position);
       arm.castShadow = true;
-      const gusset = new THREE.Mesh(
-        isX ? new THREE.BoxGeometry(armLen * 0.72, 0.38, 0.42) : new THREE.BoxGeometry(0.42, 0.38, armLen * 0.72),
-        mat,
-      );
-      toThreeVec([nx * (radius + 0.45), ny * (radius + 0.45), hookY - 0.58], gusset.position);
-      if (isX) gusset.rotation.z = nx * 0.55;
-      else gusset.rotation.x = ny * 0.55;
-      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.9, 0.55), mat);
+
+      // Upper diagonal tension brace from hull down to hook arm (leaves underside bearing surface clear)
+      const pHull = toThreeVec([nx * (radius - 0.05), ny * (radius - 0.05), hookY + 1.05]);
+      const pTip = toThreeVec([nx * (hook_tip_radius - 0.18), ny * (hook_tip_radius - 0.18), hookY + 0.36]);
+      const braceDir = new THREE.Vector3().subVectors(pTip, pHull);
+      const gusset = new THREE.Mesh(new THREE.BoxGeometry(0.32, braceDir.length(), 0.40), mat);
+      gusset.position.addVectors(pHull, pTip).multiplyScalar(0.5);
+      gusset.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), braceDir.normalize());
+      gusset.castShadow = true;
+
+      // Downward-pointing hook lip at hook_tip_radius to catch around the cable
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.85, 0.55), mat);
       if (!isX) tip.rotation.y = Math.PI / 2;
-      toThreeVec([nx * hook_tip_radius, ny * hook_tip_radius, hookY + 0.35], tip.position);
+      toThreeVec([nx * hook_tip_radius, ny * hook_tip_radius, hookY - 0.16], tip.position);
+      tip.castShadow = true;
       hg.add(arm, gusset, tip);
       boosterGroup.add(hg);
     }

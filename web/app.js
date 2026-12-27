@@ -630,16 +630,30 @@ ui.speedBtn.addEventListener("click", () => {
   ui.speedBtn.textContent = `Speed ${state.speed}x`;
 });
 
+function syncAudioNow() {
+  if (!state.latestEnv) return;
+  const waveWind = state.mode === "break"
+    ? { heave: state.breakCfg.heave, windSpeed: state.breakCfg.meanWind }
+    : { heave: state.presets?.[state.preset]?.heave ?? 0, windSpeed: state.presets?.[state.preset]?.mean_wind ?? 0 };
+  sound.update(state.latestEnv, { playing: state.playing, ...waveWind });
+}
+
+function tryUnlockAudio() {
+  const running = sound.unlock(syncAudioNow);
+  if (running) syncAudioNow();
+}
+
 ui.muteBtn.addEventListener("click", () => {
-  sound.unlock();
+  tryUnlockAudio();
   const nextMuted = !sound.muted;
   sound.setMuted(nextMuted);
   ui.muteBtn.setAttribute("aria-pressed", String(nextMuted));
   ui.muteBtn.textContent = nextMuted ? "Muted" : "Sound On";
 });
 
+tryUnlockAudio();
 for (const evName of ["pointerdown", "keydown"]) {
-  window.addEventListener(evName, () => sound.unlock(), { once: true });
+  window.addEventListener(evName, tryUnlockAudio);
 }
 
 ui.preset.addEventListener("change", (e) => {
