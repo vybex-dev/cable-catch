@@ -56,6 +56,10 @@ const ui = {
   splitLabels: $("split-labels"),
   labelLeft: $("label-left"),
   labelRight: $("label-right"),
+  compareCard: $("compare-card"),
+  cmpLeft: $("cmp-left-select"),
+  cmpRight: $("cmp-right-select"),
+  compareBody: $("compare-body"),
 };
 
 const state = {
@@ -63,11 +67,14 @@ const state = {
   mode: "watch",
   geometry: null,
   presets: null,
+  controllers: [],
   playing: true,
   speed: 1.0,
   seed: 0,
   preset: "calm",
   controllerId: "ours_seed2",
+  compareLeft: "ours_seed2",
+  compareRight: "predictive",
   latestEnv: null,
   latestEnvs: [],
   stepInFlight: false,
@@ -127,9 +134,18 @@ function buildCableRows() {
 }
 
 function populateControllers(controllers) {
-  const options = controllers.map((c) => new Option(c.label, c.id));
-  ui.controller.replaceChildren(...options);
-  ui.controller.value = state.controllerId;
+  state.controllers = controllers;
+  const fill = (sel, val) => {
+    sel.replaceChildren(...controllers.map((c) => new Option(c.label, c.id)));
+    sel.value = val;
+  };
+  fill(ui.controller, state.controllerId);
+  fill(ui.cmpLeft, state.compareLeft);
+  fill(ui.cmpRight, state.compareRight);
+}
+
+function controllerLabel(id) {
+  return state.controllers.find((c) => c.id === id)?.label ?? id;
 }
 
 function allEnvsEnded() {
@@ -189,7 +205,32 @@ function activeControllers() {
   if (state.mode === "play") {
     return ["human", state.controllerId];
   }
+  if (state.mode === "compare") {
+    return [state.compareLeft, state.compareRight];
+  }
   return [state.controllerId];
+}
+
+function updateCompareTable(e0, e1) {
+  if (!e0 || !e1) return;
+  const fmtSettle = (e) => (e.settleTime !== null && e.settleTime !== undefined ? `${e.settleTime.toFixed(2)} s` : "—");
+  const rows = [
+    ["Status", e0.outcomeName.toUpperCase(), e1.outcomeName.toUpperCase()],
+    ["Hooks", `${e0.engaged.filter(Boolean).length}/4`, `${e1.engaged.filter(Boolean).length}/4`],
+    ["Peak Load", `${e0.peakLoad.toFixed(1)} kN`, `${e1.peakLoad.toFixed(1)} kN`],
+    ["Offset", `${e0.finalOffset.toFixed(2)} m`, `${e1.finalOffset.toFixed(2)} m`],
+    ["Settle", fmtSettle(e0), fmtSettle(e1)],
+    ["Effort", `${e0.cableEffort.toFixed(2)}`, `${e1.cableEffort.toFixed(2)}`],
+  ].map(([k, a, b]) => {
+    const tr = document.createElement("tr");
+    for (const txt of [k, a, b]) {
+      const td = document.createElement("td");
+      td.textContent = txt;
+      tr.appendChild(td);
+    }
+    return tr;
+  });
+  ui.compareBody.replaceChildren(...rows);
 }
 
 function renderScorecard() {
@@ -348,10 +389,13 @@ worker.onmessage = ({ data }) => {
     if (data.envs.length > 1) {
       const e0 = data.envs[0];
       const e1 = data.envs[1];
-      const name0 = state.mode === "play" ? "YOU" : e0.controller;
-      const name1 = state.mode === "play" ? "AI" : e1.controller;
+      const name0 = state.mode === "play" ? "YOU" : controllerLabel(e0.controller);
+      const name1 = state.mode === "play" ? "AI" : controllerLabel(e1.controller);
       ui.labelLeft.textContent = `${name0} · ${e0.outcome === 0 ? `${e0.engaged.filter(Boolean).length}/4` : e0.outcomeName.toUpperCase()}`;
       ui.labelRight.textContent = `${name1} · ${e1.outcome === 0 ? `${e1.engaged.filter(Boolean).length}/4` : e1.outcomeName.toUpperCase()}`;
+      if (state.mode === "compare") {
+        updateCompareTable(e0, e1);
+      }
     }
     if (data.allDone) {
       state.playing = false;
@@ -464,12 +508,23 @@ for (const btn of ui.modeButtons) {
     }
     ui.breakCard.hidden = state.mode !== "break";
     ui.playCard.hidden = state.mode !== "play";
+    ui.compareCard.hidden = state.mode !== "compare";
     if (state.mode === "break") {
       syncBreakInputsFromPreset(state.preset);
     }
     startScenario(state.seed);
   });
 }
+
+ui.cmpLeft.addEventListener("change", (e) => {
+  state.compareLeft = e.target.value;
+  if (state.mode === "compare") startScenario(state.seed);
+});
+
+ui.cmpRight.addEventListener("change", (e) => {
+  state.compareRight = e.target.value;
+  if (state.mode === "compare") startScenario(state.seed);
+});
 
 ui.chkFairView.addEventListener("change", () => {
   state.fairView = ui.chkFairView.checked;

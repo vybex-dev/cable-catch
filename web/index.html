@@ -24,7 +24,7 @@
     <nav class="tabs" aria-label="Demo modes">
       <button type="button" data-mode="watch" aria-pressed="true">Watch</button>
       <button type="button" data-mode="play" aria-pressed="false">Play vs AI</button>
-      <button type="button" data-mode="compare" disabled title="Coming in Step 4">Compare</button>
+      <button type="button" data-mode="compare" aria-pressed="false">Compare</button>
       <button type="button" data-mode="break" aria-pressed="false">Break It</button>
     </nav>
 
@@ -91,6 +91,27 @@
             <option value="extreme">Extreme</option>
           </select>
         </div>
+      </section>
+
+      <section id="compare-card" class="card" hidden>
+        <h2>Compare Side by Side</h2>
+        <div class="control-grid" style="margin-bottom:8px">
+          <label for="cmp-left-select">Left</label>
+          <select id="cmp-left-select"></select>
+
+          <label for="cmp-right-select">Right</label>
+          <select id="cmp-right-select"></select>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Left</th>
+              <th>Right</th>
+            </tr>
+          </thead>
+          <tbody id="compare-body" class="num"></tbody>
+        </table>
       </section>
 
       <section id="play-card" class="card" hidden>

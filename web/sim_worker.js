@@ -454,11 +454,33 @@ onmessage = async ({ data }) => {
       if (!manifestRes.ok) throw new Error(`manifest.json: HTTP ${manifestRes.status}`);
       const manifest = await manifestRes.json();
       const loadFn = py.globals.get("load_npz_weights");
+      const loadedControllers = [];
       for (const ctrl of manifest.controllers) {
         if (ctrl.type === "npz") {
-          const bytes = await fetchCheckpoint(ctrl);
-          loadFn(ctrl.id, bytes);
+          try {
+            const bytes = await fetchCheckpoint(ctrl);
+            loadFn(ctrl.id, bytes);
+            loadedControllers.push(ctrl);
+          } catch (err) {
+            if (!ctrl.optional) throw err;
+          }
+        } else {
+          loadedControllers.push(ctrl);
         }
+      }
+
+      // Also check optional Phase 3 early/middle checkpoints if user generated them locally.
+      for (const opt of [
+        { id: "ours_seed2_early", label: "Phase 3 Early AI (Seed 2)", path: "../results/phase3/checkpoints/ours_seed2_early.npz" },
+        { id: "ours_seed2_middle", label: "Phase 3 Middle AI (Seed 2)", path: "../results/phase3/checkpoints/ours_seed2_middle.npz" },
+      ]) {
+        try {
+          const res = await fetch(new URL(opt.path, self.location.href), { cache: "no-store" });
+          if (res.ok) {
+            loadFn(opt.id, new Uint8Array(await res.arrayBuffer()));
+            loadedControllers.push({ id: opt.id, label: opt.label, type: "npz", historyLen: 1, optional: true });
+          }
+        } catch {}
       }
 
       const meta = JSON.parse(py.runPython(`
@@ -472,7 +494,7 @@ json.dumps({
 `));
       initialized = true;
       say(1.0, "Ready");
-      postMessage({ type: "ready", controllers: manifest.controllers, ...meta });
+      postMessage({ type: "ready", controllers: loadedControllers, ...meta });
       return;
     }
 
