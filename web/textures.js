@@ -354,16 +354,19 @@ export function makeWaterNormalMap() {
   const img = hctx.createImageData(S, S);
   const d = img.data;
   const tau = Math.PI * 2;
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const waves = Array.from({ length: 40 }, () => {
+    const kx = Math.round(rnd() * 24 - 12);
+    const ky = Math.round(rnd() * 24 - 12);
+    return { kx, ky, p: rnd() * tau, a: 0.9 / (3 + Math.hypot(kx, ky)) };
+  });
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
       const u = x / S;
       const v = y / S;
-      // Tileable multi-octave capillary ripple field
-      const h =
-        0.38 * Math.sin(tau * (3 * u + 2 * v)) +
-        0.26 * Math.sin(tau * (5 * u - 4 * v) + 1.1) +
-        0.20 * Math.cos(tau * (7 * u + 6 * v) - 0.7) +
-        0.16 * Math.sin(tau * (-11 * u + 9 * v) + 2.3);
+      let h = 0;
+      for (const w of waves) h += w.a * Math.sin(tau * (w.kx * u + w.ky * v) + w.p);
       const val = Math.max(0, Math.min(255, Math.round((h * 0.5 + 0.5) * 255)));
       const i = (y * S + x) * 4;
       d[i] = val;
@@ -373,7 +376,9 @@ export function makeWaterNormalMap() {
     }
   }
   hctx.putImageData(img, 0, 0);
-  return heightCanvasToNormalTex(hc, 1.35, [28, 28]);
+  const tex = heightCanvasToNormalTex(hc, 1.35, [18, 18]);
+  tex.anisotropy = 8;
+  return tex;
 }
 
 export function makeSoftSpriteTexture() {

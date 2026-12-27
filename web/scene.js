@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { Sky } from "three/addons/objects/Sky.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
@@ -33,8 +32,8 @@ const SEA_PARAMS = {
 };
 
 const CAMERA_PRESETS = {
-  follow: { pos: [42, 62, 46], target: [0, 46, 0] },
-  overview: { pos: [78, 66, 86], target: [0, 38, 0] },
+  follow: { pos: [30, 56, 34], target: [0, 46, 0] },
+  overview: { pos: [58, 62, 66], target: [0, 38, 0] },
   close: { pos: [19, 55, 22], target: [0, 45, 0] },
   side: { pos: [0, 50, 96], target: [0, 44, 0] },
   top: { pos: [0, 128, 0.01], target: [0, 45, 0] },
@@ -64,24 +63,23 @@ export class RealisticScene {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.92;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0xc3d9ea, 0.0011);
+    this.scene.fog = new THREE.FogExp2(0xaac3da, 0.0007);
 
-    this.camera = new THREE.PerspectiveCamera(45, 1, 0.5, 1400);
+    this.camera = new THREE.PerspectiveCamera(45, 1, 0.5, 6000);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.maxDistance = 320;
+    this.controls.maxDistance = 200;
     this.controls.minDistance = 10;
     this.controls.maxPolarAngle = Math.PI * 0.495;
 
     this._setupSkyAndLighting();
     this._buildOcean();
-    this._buildVolumetricRays();
     this._initSharedAssets();
 
     this.rigs = [this._createRig(true), this._createRig(false)];
@@ -93,40 +91,50 @@ export class RealisticScene {
   }
 
   _setupSkyAndLighting() {
-    const sky = new Sky();
-    sky.scale.setScalar(4500);
+    this.sunDir = new THREE.Vector3().setFromSphericalCoords(
+      1, THREE.MathUtils.degToRad(62), THREE.MathUtils.degToRad(48));
+    const makeDome = (radius) => new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 48, 24),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        uniforms: {
+          uTop: { value: new THREE.Color(0x1d4f8f) },
+          uMid: { value: new THREE.Color(0x6fa3d0) },
+          uHorizon: { value: new THREE.Color(0xbdd3e6) },
+          uSun: { value: this.sunDir },
+        },
+        vertexShader: `varying vec3 vDir;
+          void main() {
+            vDir = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: `uniform vec3 uTop, uMid, uHorizon, uSun; varying vec3 vDir;
+          void main() {
+            vec3 d = normalize(vDir);
+            float h = max(d.y, 0.0);
+            vec3 c = mix(uHorizon, uMid, smoothstep(0.0, 0.16, h));
+            c = mix(c, uTop, smoothstep(0.12, 0.7, h));
+            c += vec3(1.0, 0.75, 0.45) * pow(max(dot(d, uSun), 0.0), 600.0) * 2.0;
+            gl_FragColor = vec4(c, 1.0);
+          }`,
+      }));
+    const sky = makeDome(1000);
     sky.userData.noAO = true;
+    sky.renderOrder = -1;
     this.scene.add(sky);
-
-    const uniforms = sky.material.uniforms;
-    uniforms.turbidity.value = 3.2;
-    uniforms.rayleigh.value = 1.6;
-    uniforms.mieCoefficient.value = 0.004;
-    uniforms.mieDirectionalG.value = 0.82;
-
-    const sunVec = new THREE.Vector3();
-    const phi = THREE.MathUtils.degToRad(90 - 34);
-    const theta = THREE.MathUtils.degToRad(142);
-    sunVec.setFromSphericalCoords(1, phi, theta);
-    uniforms.sunPosition.value.copy(sunVec);
-    this.sunDir = sunVec.clone().normalize();
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envScene = new THREE.Scene();
-    const envSky = new Sky();
-    envSky.scale.setScalar(100);
-    Object.keys(uniforms).forEach((k) => {
-      envSky.material.uniforms[k].value = uniforms[k].value;
-    });
-    envScene.add(envSky);
+    envScene.add(makeDome(50));
     this.scene.environment = pmrem.fromScene(envScene, 0.02).texture;
-    this.scene.environmentIntensity = 0.95;
+    this.scene.environmentIntensity = 0.6;
     pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight(0xcbe8ff, 0x1c3c52, 0.82);
+    const hemi = new THREE.HemisphereLight(0xcbe8ff, 0x1c3c52, 0.55);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff6e8, 2.85);
+    this.sunLight = new THREE.DirectionalLight(0xffead0, 2.6);
     this.sunLight.position.copy(this.sunDir).multiplyScalar(140);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -231,7 +239,7 @@ export class RealisticScene {
     };
     this.composer.addPass(this.gtaoPass);
 
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.36, 0.52, 0.92);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.22, 0.4, 1.6);
     this.composer.addPass(this.bloomPass);
 
     this.outputPass = new OutputPass();
@@ -248,15 +256,22 @@ export class RealisticScene {
 
     const geo = new THREE.PlaneGeometry(1400, 1400, 160, 160);
     geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      const f = 1 + 5 * (Math.max(Math.abs(x), Math.abs(z)) / 700) ** 4;
+      pos.setXYZ(i, x * f, pos.getY(i), z * f);
+    }
+    geo.computeBoundingSphere();
 
     this.waterNormal = makeWaterNormalMap();
     const mat = new THREE.MeshStandardMaterial({
-      color: 0x0b364d,
+      color: 0x08324a,
       normalMap: this.waterNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughness: 0.14,
-      metalness: 0.35,
-      envMapIntensity: 1.4,
+      normalScale: new THREE.Vector2(0.3, 0.3),
+      roughness: 0.3,
+      metalness: 0.1,
+      envMapIntensity: 0.9,
     });
 
     mat.onBeforeCompile = (shader) => {
@@ -345,7 +360,7 @@ export class RealisticScene {
       boosterMaps,
       cableMaps,
       spriteTex: makeSoftSpriteTexture(),
-      hullMat: new THREE.MeshStandardMaterial({ color: 0x1e2c38, roughness: 0.54, metalness: 0.36 }),
+      hullMat: new THREE.MeshStandardMaterial({ color: 0x334b60, roughness: 0.54, metalness: 0.36 }),
       stripeMat: new THREE.MeshStandardMaterial({ color: 0xa83b24, roughness: 0.65, metalness: 0.15 }),
       coamMat: new THREE.MeshStandardMaterial({ color: 0xd98a26, roughness: 0.52, metalness: 0.28 }),
       superMat: new THREE.MeshStandardMaterial({ color: 0xd8dfe6, roughness: 0.48, metalness: 0.22 }),
@@ -419,7 +434,7 @@ export class RealisticScene {
     deckGroup.add(stripe);
 
     const deckPad = new THREE.Mesh(new THREE.BoxGeometry(34, 0.4, 30), a.deckMat);
-    deckPad.position.set(-4, -0.1, 0);
+    deckPad.position.set(-4, 0.28, 0);
     deckPad.receiveShadow = true;
     deckGroup.add(deckPad);
 
@@ -429,6 +444,51 @@ export class RealisticScene {
       c.position.set(-6, 0.35, zSide);
       c.castShadow = true;
       deckGroup.add(c);
+    }
+
+    // Deck plate, rails, landing marks and fittings
+    const paint = (color, roughness = 0.6, metalness = 0.25) =>
+      new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    const white = paint(0xe8edf2), grey = paint(0x69747e, 0.8), red = paint(0xb8392a), yellow = paint(0xf0b323);
+    const add = (geo, mat, x, y, z, parent = deckGroup) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
+    const slab = (depth, scale, y, mat) => {
+      const geo = new THREE.ExtrudeGeometry(hullShape, { depth, bevelEnabled: false });
+      geo.rotateX(Math.PI / 2);
+      add(geo, mat, 0, y, 0).scale.set(scale, 1, scale);
+    };
+    slab(0.12, 0.975, 0.44, grey);
+    slab(0.35, 1.028, -0.4, white); // sheer line
+    for (const [r, mat] of [[11, yellow], [6, white]]) {
+      const ring = new THREE.RingGeometry(r - 0.35, r, 64);
+      ring.rotateX(-Math.PI / 2);
+      add(ring, mat, 0, 0.53, 0);
+    }
+    add(new THREE.BoxGeometry(9, 0.04, 0.5), white, 0, 0.52, 0);
+    add(new THREE.BoxGeometry(0.5, 0.04, 9), white, 0, 0.53, 0);
+    const post = new THREE.CylinderGeometry(0.07, 0.07, 1.3, 6);
+    for (const z of [-15, 15]) {
+      for (const y of [1.1, 1.7]) add(new THREE.BoxGeometry(59, 0.09, 0.09), white, -6, y, z);
+      for (let x = -35; x <= 23; x += 2.9) add(post, white, x, 1.05, z);
+      for (let x = -32; x <= 20; x += 13) add(new THREE.CylinderGeometry(0.35, 0.45, 0.9, 10), yellow, x, 0.9, z * 0.93);
+    }
+    for (const z of [-5, 5]) {
+      add(new THREE.CylinderGeometry(1.1, 1.3, 7, 16), white, 37, 3.9, z);
+      add(new THREE.CylinderGeometry(1.18, 1.18, 1.2, 16), red, 37, 6.6, z);
+    }
+    for (const z of [-10.4, 10.4]) {
+      const boat = add(new THREE.CapsuleGeometry(1.05, 3.6, 6, 12), paint(0xf06a1f), 30, 7.4, z);
+      boat.rotation.z = Math.PI / 2;
+    }
+    add(new THREE.CylinderGeometry(0.55, 0.75, 7, 12), yellow, -33, 3.9, 0);
+    add(new THREE.BoxGeometry(12, 0.6, 0.6), yellow, -28.5, 7.6, 0).rotation.z = 0.22;
+    for (const [w, d, y] of [[9.7, 18.2, 2.2], [9.7, 18.2, 4.6], [7.4, 14.2, 8.6]]) {
+      add(new THREE.BoxGeometry(w, 0.7, d), a.glassMat, w < 8 ? 30.4 : 30, y, 0);
     }
 
     // Bridge
@@ -697,28 +757,28 @@ export class RealisticScene {
     coreGeo.rotateX(Math.PI);
     coreGeo.translate(0, -3.75, 0);
     const flameCore = new THREE.Mesh(coreGeo, new THREE.MeshBasicMaterial({
-      color: new THREE.Color(3.4, 2.9, 1.9), transparent: true, opacity: 0.94, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+      color: new THREE.Color(2.6, 1.75, 0.22), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
     }));
     flameCore.userData.noAO = true;
     const outerGeo = new THREE.ConeGeometry(2.1, 14.5, 20, 1, true);
     outerGeo.rotateX(Math.PI);
     outerGeo.translate(0, -7.25, 0);
     const flameOuter = new THREE.Mesh(outerGeo, new THREE.MeshBasicMaterial({
-      color: new THREE.Color(2.2, 0.72, 0.14), transparent: true, opacity: 0.56, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+      color: new THREE.Color(1.7, 0.9, 0.03), transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
     }));
     flameOuter.userData.noAO = true;
     const volPlumeGeo = new THREE.ConeGeometry(3.8, 18.0, 16, 1, true);
     volPlumeGeo.rotateX(Math.PI);
     volPlumeGeo.translate(0, -9.0, 0);
     const volPlume = new THREE.Mesh(volPlumeGeo, new THREE.MeshBasicMaterial({
-      color: new THREE.Color(1.0, 0.55, 0.25), transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      color: new THREE.Color(1.0, 0.72, 0.1), transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
     }));
     volPlume.userData.noAO = true;
     flameGroup.add(flameCore, flameOuter, volPlume);
 
     let engineLight = null;
     if (withDynamicLight) {
-      engineLight = new THREE.PointLight(0xff8e36, 18, 70, 1.4);
+      engineLight = new THREE.PointLight(0xffc22e, 18, 70, 1.4);
       engineLight.position.set(0, -3.5, 0);
       flameGroup.add(engineLight);
     }
