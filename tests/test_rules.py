@@ -24,12 +24,70 @@ def test_cable_speed_acceleration_and_travel_limits(cfg):
         action = np.full((1, 4), 10.0 if i < 600 else -10.0)
         new_pos, new_vel = cables.step(pos, vel, action, 0.005, cfg)
         assert np.abs(new_vel).max() <= c["max_speed"] + 1e-12
-        moving = (new_pos > c["travel_min"]) & (new_pos < c["travel_max"])
+        # The travel ends and the gap between opposite cables are hard stops.
+        gap = np.repeat(new_pos.reshape(1, 2, 2).sum(axis=2), 2, axis=1)
+        moving = (new_pos > c["travel_min"]) & (new_pos < c["travel_max"]) & (gap > c["min_separation"] + 1e-9)
         assert (np.abs(new_vel - vel)[moving] <= c["max_accel"] * 0.005 + 1e-12).all()
         assert new_pos.min() >= c["travel_min"] and new_pos.max() <= c["travel_max"]
         pos, vel = new_pos, new_vel
-    np.testing.assert_allclose(pos, c["travel_min"])
+    # All four drive inward, so opposite pairs stop at the minimum separation.
+    np.testing.assert_allclose(pos, c["min_separation"] / 2)
     np.testing.assert_allclose(vel, 0.0)
+
+
+def run_cables(cfg, start, action, steps=2000):
+    pos, vel = np.array([start], dtype=float), np.zeros((1, 4))
+    for _ in range(steps):
+        pos, vel = cables.step(pos, vel, np.array([action], dtype=float), 0.005, cfg)
+        assert pos[0, 0] + pos[0, 1] >= cfg["cables"]["min_separation"] - 1e-9
+        assert pos[0, 2] + pos[0, 3] >= cfg["cables"]["min_separation"] - 1e-9
+    return pos[0], vel[0]
+
+
+def test_cable_travels_past_the_centre_when_the_opposite_one_is_out(cfg):
+    pos, _ = run_cables(cfg, [6.0, 8.0, 8.0, 6.0], [-1, 0, 0, -1])
+    travel_min = cfg["cables"]["travel_min"]
+    assert travel_min < 0.0
+    np.testing.assert_allclose(pos, [travel_min, 8.0, 8.0, travel_min])
+
+
+def test_a_parked_cable_is_not_pushed_by_the_one_opposite(cfg):
+    pos, vel = run_cables(cfg, [6.0, 1.5, 6.0, 6.0], [-1, 0, 0, 0])
+    assert pos[1] == 1.5
+    assert pos[0] == pytest.approx(cfg["cables"]["min_separation"] - 1.5)
+    assert vel[0] == 0.0
+
+
+def hang_one_step(cfg, make_state, swing_deg_s=0.0, slide=0.0):
+    """Booster on all four hooks at its static sag, swinging about the still
+    hooks and/or sliding sideways. Returns how long it counts as settled.
+    Friction is off so that one step leaves the hook speed as set."""
+    cfg["contact"]["friction_coefficient"] = 0.0
+    sim = Simulator(cfg)
+    state = make_state(height=0.0)
+    mass = cfg["booster"]["dry_mass"] + state.fuel[0]
+    state.pos[0, 2] -= mass * cfg["world"]["gravity"] / (4 * cfg["contact"]["vertical_stiffness"])
+    state.engaged[:] = True
+    state.engine_on[:] = False
+    lever = cfg["booster"]["hook_height"] - cfg["booster"]["com_height"]
+    rate = np.radians(swing_deg_s)
+    state.omega[0] = [0.0, rate, 0.0]
+    state.vel[0] = [slide - rate * lever, 0.0, 0.0]  # hooks move at `slide`
+    sim.step(state, np.zeros((1, 4)), command=OFF)
+    return state.settled_for[0]
+
+
+@pytest.mark.parametrize("swing, settles", [(1.0, True), (1.9, True), (2.1, False), (5.0, False)])
+def test_settling_needs_a_low_rotation_rate(cfg, make_state, swing, settles):
+    """The rate is checked at each instant, so a swing still passes at its ends
+    if it stays there for settle_dwell. At 1 deg/s the centre of mass moves
+    0.4 m/s while the hooks are still."""
+    assert (hang_one_step(cfg, make_state, swing_deg_s=swing) > 0.0) == settles
+
+
+@pytest.mark.parametrize("slide, settles", [(0.19, True), (0.21, False)])
+def test_settle_speed_is_measured_at_the_hooks(cfg, make_state, slide, settles):
+    assert (hang_one_step(cfg, make_state, slide=slide) > 0.0) == settles
 
 
 @pytest.mark.parametrize("cable, lands", [(3.49, True), (3.51, False)])

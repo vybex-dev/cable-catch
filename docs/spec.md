@@ -1,9 +1,29 @@
 # CableCatch: PRD, TRD and Build Specs
 
-Draft v0.2 · 27 December 2026 · “CableCatch” is a working name
+Draft v0.3 · 27 December 2026 · “CableCatch” is a working name
 
-v0.2 changes: cable plane 45 m, engine cut-off 0.1 m, hook overload is a failure.
-Reasons are in [log.md](log.md).
+## Changes from v0.1
+
+Every value or rule changed or added since v0.1. Measurements are in [log.md](log.md).
+
+| Item | v0.1 | Now | Reason |
+| --- | --- | --- | --- |
+| Cable plane height above deck (v0.2) | 30 m | 45 m | Hooks are 38 m above the base, so at rest (0.49 m sag) the base would have been 8.5 m below the deck. Now about 6.5 m clear |
+| Engine cut-off above the moving cable plane (v0.2) | 0.5 m | 0.1 m | Free fall from 0.5 m made contact at least 3.1 m/s, above the 1.5 to 3 m/s range |
+| Planned speed at the cable plane (v0.2) | not given | 1.0 to 2.5 m/s | Gives about 1.7 to 2.9 m/s at hook contact |
+| Hook load above 300 kN (v0.2) | no consequence | attempt fails, reward −10 | The limit had no effect |
+| Minimum cable travel | 1 m, each on its own side | −4 m (4 m past the centre) | With 1 m, 17 to 25% of attempts had the booster out of reach: about 19% from aim error even in calm, and the 45 m plane makes ship roll shift the cables further |
+| Gap between opposite cables | not given | at least 2 m | Needed once cables can cross the centre, so parallel cables do not pass through each other |
+| Settle speed, measured at | not said (code used the centre of mass) | the hooks | The centre of mass is 23 m below the hooks. Comparing it with the deck's velocity at the hooks failed boosters whose hooks were still |
+| Settle rotation rate | none | below 2°/s | So that a swinging booster does not count. It is checked at each instant, so it does not yet fully do this (see log) |
+| Attempt not settled within 5 s | reward not given | ends the episode, reward −10 | The reward table had no entry for it |
+| Episode time limit | not given | 30 s, truncation | Needed for the environment |
+| Large aim error | not given | standard deviation 1.5 m in x and in y; roll error uniform ±20° | Needed to define the scenarios |
+| Evaluation conditions | not given | each preset with large aim error, sensor noise and 0 to 300 ms delay; faults tested separately | Needed to define "calm", "moderate" and so on |
+| What sensor delay and noise apply to | not given | booster and ship readings, not cable positions or hook flags | Needed for the observation |
+
+Still open: the autopilot cannot hold station in the extreme preset's 20 m/s wind.
+The preset is unchanged while wind compensation is decided.
 
 ## How to read this
 
@@ -165,7 +185,7 @@ Stage 1 is the gate. If browser physics is too slow, we first optimise the singl
 | Booster length, radius | 40 m, 2.5 m |
 | Hooks | 4, at 90° spacing, tips 3.5 m from axis, 38 m above base |
 | Cable plane height above deck | 45 m |
-| Cable travel from centre | 1 to 12 m, each on its own side |
+| Cable travel from centre | −4 to 12 m, outward positive; opposite cables at least 2 m apart |
 | Cable top speed, acceleration | 3 m/s, 3 m/s² |
 | Vertical stiffness per hook | 250 kN/m |
 | Damping per hook | 67 kN·s/m |
@@ -185,7 +205,7 @@ At rest each hook carries about 123 kN, so the cable deflects about 0.49 m.
 
 ### Cables and the catch rule
 
-Each cable is a straight line with one controlled value: its distance from the centre. Two cables move along x and two along y.
+Each cable is a straight line with one controlled value: its distance from the centre, positive towards its own side and negative past the centre. Two cables move along x and two along y. Opposite cables stay at least 2 m apart.
 
 For cable *i*, let d be the sideways distance from the booster’s axis to the cable, measured at cable height toward that cable’s side.
 
@@ -245,13 +265,15 @@ Four numbers in \[-1, 1\], one per cable, read as acceleration commands. The sim
 | Progress of each cable toward the middle of its window | Potential-based shaping | 1.0 |
 | Each hook engaged (removed if it slips) | Event | +1 |
 | All four caught and settled | End | +10 |
-| Body strike, miss or hook overload | End | -10 |
+| Body strike, miss, hook overload or not settled | End | -10 |
 | Peak hook load above 80% of limit | Per step | -0.1, scaled by excess |
 | Change in action | Per step | -0.01 |
 
 Potential-based shaping guides learning without changing which policy is best, provided the potential is handled correctly at episode end. We log each term separately to spot reward exploits.
 
-**Settled** means all four hooks engaged, booster speed relative to the frame below 0.2 m/s and tilt below 5°, within 5 s of the last contact. A time limit is treated as truncation, not failure, when computing returns.
+**Settled** means all four hooks engaged, hook speed relative to the frame below 0.2 m/s, booster rotation rate below 2°/s and tilt below 5°, all held for 0.5 s, within 5 s of the last new hook contact. Missing that window ends the episode as a failure. The separate 30 s episode limit is treated as truncation, not failure, when computing returns.
+
+Sensor noise and delay apply to booster and ship readings. Cable positions, the previous action and hook flags are exact.
 
 ### PPO starting settings
 
@@ -313,6 +335,7 @@ The agent moves up after a 90% catch rate over the last 2,000 episodes. About 20
 ### Protocol
 
 - 1,000 held-out scenarios per condition, identical for every controller.
+- Each preset condition uses large aim error (standard deviation 1.5 m in x and y, roll ±20°), sensor noise and a delay of 0 to 300 ms. Faults are a separate condition.
 - 5 training seeds for the main model, 3 for each ablation.
 - Report the mean and 95% confidence interval.
 - Ablations: no observation history, no privileged critic, no curriculum, no randomisation, no shaping.

@@ -22,7 +22,8 @@ until ship motion is added in Phase 2.
 
 Cables are ordered +x, −x, +y, −y, with outward unit vectors `n_i` in the deck
 frame. Cable `i` sits at `cable_pos[i] * n_i`. A positive action accelerates it
-outward. Hook `i` points along `n_i` at zero roll.
+outward. A negative position is past the centre, down to −4 m, and opposite
+cables stay at least 2 m apart. Hook `i` points along `n_i` at zero roll.
 
 With `c` the point where the booster axis crosses the cable plane,
 `d_i = cable_pos[i] − n_i·c`.
@@ -30,7 +31,7 @@ With `c` the point where the booster axis crosses the cable plane,
 ## One physics step (5 ms)
 
 1. Every 10th step, latch a new action.
-2. Move the cables: apply acceleration, then speed and travel limits.
+2. Move the cables: apply acceleration, then speed, travel and spacing limits.
 3. Autopilot sets thrust and gimbal from the state at `t`.
 4. Sum gravity, thrust, drag, hook contact and body contact at `t`.
 5. Integrate drift, kick, drift: forces are evaluated at the half step. It is
@@ -66,7 +67,7 @@ less than the penetration limit still has the hook outboard of it.
 | Body strike | Body penetration over 0.1 m |
 | Miss | A hook passes the plane outside its cable, or a loaded hook slips off |
 | Overload | Any hook over 300 kN |
-| Caught | Four hooks on, under 0.2 m/s and 5°, held for 0.5 s |
+| Caught | Four hooks on, hooks under 0.2 m/s over the frame, rotation under 2°/s, tilt under 5°, held for 0.5 s |
 | Not settled | Still not caught 5 s after the last new hook contact |
 
 ## Values the spec does not give (assumptions)

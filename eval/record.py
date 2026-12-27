@@ -26,6 +26,11 @@ def hold_close(state, cfg):
     return drivers.track_target(state, middle)
 
 
+def hold_wide(state, cfg):
+    """Cables parked too far out for any hook to land on them."""
+    return drivers.track_target(state, 8.0)
+
+
 def record(sim, state, driver) -> list:
     """Step one environment to the end, keeping a row per frame."""
     frames, load, action = [], np.zeros(4), None
@@ -69,7 +74,7 @@ def main():
     cases = [
         ("Catch, small aim error", False, drivers.follow, CAUGHT, None),
         ("Catch, large aim error", True, drivers.follow, CAUGHT, None),
-        ("Miss: booster beyond cable reach", True, drivers.follow, MISS, None),
+        ("Miss: cables parked wide", True, hold_wide, MISS, None),
         ("Body strike: cables parked closed", True, hold_close, BODY_STRIKE, None),
         ("Overload: forced hard landing", False, drivers.follow, OVERLOAD, 5.0),
     ]

@@ -109,14 +109,18 @@ class Simulator:
         # Sink rate of each landing hook relative to the plane it crossed.
         landing_speed = np.where(landed, (tips0[:, :, 2] - tips1[:, :, 2]) / dt, np.nan)
 
-        # Settling.
+        # Settling. Speed is how fast the hooks move relative to the frame. The
+        # rotation rate limit stops a booster swinging below still hooks counting.
         c = cfg["catch"]
-        centre = pos + (b["hook_height"] - b["com_height"]) * rot1[:, :, 2]
+        arm = (b["hook_height"] - b["com_height"]) * rot1[:, :, 2]
+        centre = pos + arm
+        hook_vel = vel + quat.cross(np.einsum("nij,nj->ni", rot1, omega), arm)
         frame_vel = pose1.vel + quat.cross(pose1.omega, centre - pose1.pos)
-        speed = np.sqrt(np.sum((vel - frame_vel) ** 2, axis=1))
+        speed = np.sqrt(np.sum((hook_vel - frame_vel) ** 2, axis=1))
         upright = rot1[:, 2, 2] >= np.cos(np.radians(c["settle_tilt_deg"]))
+        steady = np.sqrt(np.sum(omega * omega, axis=1)) < np.radians(c["settle_rate_deg_s"])
         all_on = engaged.all(axis=1)
-        calm = all_on & (speed < c["settle_speed"]) & upright
+        calm = all_on & (speed < c["settle_speed"]) & upright & steady
         settled_for = np.where(calm, state.settled_for + dt, 0.0)
         settle_clock = np.where(new_contact, 0.0, state.settle_clock + dt)
 

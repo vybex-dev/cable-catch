@@ -62,3 +62,66 @@ or y cannot be caught. `python -m eval.reach`, 4,000 large-error scenarios:
 At 1.5 m the curriculum could never pass level 1, which needs 90%, and the 95%
 moderate target would be out of reach. Recommended: 0.8 m. Unchanged until
 approved.
+
+## 2026-12-27: before Phase 2, two physics fixes
+
+Probing the Phase 2 disturbances found two problems, now fixed. Values and
+reasons are in [spec.md](spec.md). This also closes the Phase 1 question of cable
+reach: the large aim error stays at 1.5 m.
+
+- Cables may travel to −4 m, with opposite cables at least 2 m apart.
+- Settling is judged by hook speed, plus rotation rate below 2°/s.
+
+Phase 2 is on hold until the Phase 1 speed checks pass on the M2.
+
+### Catch rates, before and after
+
+1,000 attempts per preset, large aim error, scripted driver reading the true
+state. Ship motion is a stand-in (one sine per axis; periods: roll 10 s, pitch
+7 s, heave 8 s), wind is steady, and there is no sensor noise. The scripts were
+throwaway, so these are not reproducible from the repository. Phase 2 will
+measure again with the real disturbances.
+
+| Preset | Before | After the fixes | With trial wind compensation |
+| --- | --- | --- | --- |
+| Calm | 80.3% | 100% | 99.5% |
+| Moderate | 55.8% | 99.8% | 99.6% |
+| Rough | 0.7% | 70.2% | 90.3% |
+| Extreme | 0% | 0% | 7% |
+
+In rough, after the fixes: overload 20%, not settled 8%, body strike 2%.
+
+### Open: a swinging booster can still count as settled
+
+The rotation rate of a swinging booster drops to zero at each end of the swing,
+and settling only needs 0.5 s. Released 4° off vertical on a still deck, it is
+counted as caught at 0.5 s and then swings at up to 2.7°/s. With cables held
+still, 93% of moderate catches and all rough catches exceed 2°/s within the next
+10 s. In moderate and rough some of that is the ship driving the swing. Whether
+moving cables can damp it is untested.
+
+### Why the booster drifts 32 m in 20 m/s wind
+
+- Drag is 49 kN. It acts 5 m above the centre of mass, so the engine's trim
+  pushes downwind too, and the lean has to cancel about 65 kN.
+- That needs about 7.3° of lean. The autopilot's limit is 4°.
+- The autopilot has no disturbance estimate. Raising the limit alone to 10°
+  still leaves a 3.2 m median error. Starting already leaned at 4° changes little.
+
+Removing the drag torque alone cuts the median error from 32 m to 17 m.
+
+### Trial wind compensation (not applied)
+
+On a scratch copy:
+
+1. Tilt limit 10° (8° still leaves about 5 m).
+2. Add the lean that cancels drag and gimbal trim, and cancel the drag torque.
+3. Move the steered point downwind, because leaning puts the hooks upwind of it.
+4. Straighten up over hook heights 6 m to 1 m, keeping 30% of the lean.
+   Without this, almost every attempt overloaded a hook, because one side landed
+   first.
+
+The drag estimate was the true drag lagged by 1 s, which is kinder than a real
+estimator. In 20 m/s wind on a still deck it caught 89% with steady wind and 60%
+with 15% gusts. With extreme ship motion as well it caught 7%.
+

@@ -5,7 +5,7 @@ descending rocket booster. A software-only simulator, inspired by a real net
 recovery but not a replica. "CableCatch" is a working name.
 
 **Status:** Phase 1 (physics core) is built. Its speed checks still need to be
-run on the M2. There is no learning code yet.
+run on the M2, and Phase 2 waits for them. There is no learning code yet.
 
 ## Setup (macOS 14 or later, Apple Silicon)
 
