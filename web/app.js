@@ -60,6 +60,19 @@ const ui = {
   cmpLeft: $("cmp-left-select"),
   cmpRight: $("cmp-right-select"),
   compareBody: $("compare-body"),
+  ctrlSummary: $("ctrl-summary"),
+  decideInputs: $("decide-inputs"),
+  cmdBars: $("cmd-bars"),
+  formulaBox: $("formula-box"),
+  rewardBox: $("reward-box"),
+};
+
+const CONTROLLER_EXPLANATIONS = {
+  ours_seed2: "2x256 tanh PPO policy trained 4.92M calm steps; maps 35 normalized obs to 4 cable accelerations.",
+  ours_seed2_early: "Early PPO checkpoint (update 10): still exploring cable travel before reliable catches.",
+  ours_seed2_middle: "Mid-training PPO checkpoint (update 45): catches ~50% while refining touchdown timing.",
+  predictive: "PD tracker steering cables to predicted booster axis at t_lead = min(t_impact, 0.25 s) with height-tapered clearance.",
+  human: "Your mouse moves catch center (cx, cy); W/S widens or narrows opening under identical +/-3 m/s, +/-3 m/s^2 limits.",
 };
 
 const state = {
@@ -83,6 +96,7 @@ const state = {
   fpsFrames: 0,
   fpsLastSample: performance.now(),
   fpsValue: 0,
+  cumReward: { shaping: 0, hook_event: 0, end: 0, overload: 0, action_smooth: 0 },
   fairView: false,
   usedSlowMo: false,
   roundRecorded: false,
@@ -104,6 +118,110 @@ const state = {
 let scene3d = null;
 const worker = new Worker("sim_worker.js", { type: "module" });
 
+function buildCmdRows() {
+function buildCableRows() {
+  const rows = CABLE_NAMES.map((name, idx) => {
+    const row = document.createElement("div");
+    row.className = "cmd-row";
+    const lbl = document.createElement("span");
+    lbl.textContent = name;
+    const track = document.createElement("div");
+    track.className = "cmd-track";
+    const fill = document.createElement("div");
+    fill.className = "cmd-fill";
+    fill.id = `cmd-fill-${idx}`;
+    track.appendChild(fill);
+    const val = document.createElement("span");
+    val.id = `cmd-val-${idx}`;
+    val.style.textAlign = "right";
+    val.textContent = "+0.00";
+    row.append(lbl, track, val);
+    return row;
+  });
+  ui.cmdBars.replaceChildren(...rows);
+}
+
+function kvItem(label, value) {
+  const box = document.createElement("div");
+  box.className = "decide-kv";
+  const s = document.createElement("span");
+  s.textContent = label;
+  const strong = document.createElement("strong");
+  strong.textContent = value;
+  box.append(s, strong);
+  return box;
+}
+
+function updateHowItDecides(env) {
+  if (!env || !state.geometry) return;
+  const g = state.geometry;
+  const obs = env.obs || [];
+  const ctrlId = env.controller || state.controllerId;
+  ui.ctrlSummary.textContent = CONTROLLER_EXPLANATIONS[ctrlId] || "Learned neural controller running in NumPy.";
+
+  const pred = env.predictedPlane || [0, 0, 0];
+  const rollRad = Math.atan2(obs[8] ?? 0, obs[9] ?? 1);
+  const inputs = [
+    ["Hook Pos", `${(obs[0] ?? 0).toFixed(2)}, ${(obs[1] ?? 0).toFixed(2)}, ${(obs[2] ?? 0).toFixed(1)} m`],
+    ["Hook Vel", `${(obs[3] ?? 0).toFixed(2)}, ${(obs[4] ?? 0).toFixed(2)}, ${(obs[5] ?? 0).toFixed(2)} m/s`],
+    ["Tilt / Roll", `${((obs[6] ?? 0) * 57.3).toFixed(1)}°, ${((obs[7] ?? 0) * 57.3).toFixed(1)}° / ${(rollRad * 57.3).toFixed(1)}°`],
+    ["Ship R/P/H", `${((obs[13] ?? 0) * 57.3).toFixed(1)}°, ${((obs[14] ?? 0) * 57.3).toFixed(1)}°, ${(obs[15] ?? 0).toFixed(2)} m`],
+    ["Pred Cross", `(${pred[0].toFixed(2)}, ${pred[1].toFixed(2)}) m @ ${pred[2].toFixed(2)} s`],
+    ["Axis Now", `(${env.axisAtPlane[0].toFixed(2)}, ${env.axisAtPlane[1].toFixed(2)}) m`],
+  ];
+  ui.decideInputs.replaceChildren(...inputs.map(([k, v]) => kvItem(k, v)));
+
+  const acts = env.actions || [0, 0, 0, 0];
+  for (let i = 0; i < 4; i++) {
+    const a = Math.max(-1, Math.min(1, acts[i] ?? 0));
+    const fill = $(`cmd-fill-${i}`);
+    if (a >= 0) {
+      fill.style.left = "50%";
+      fill.style.width = `${a * 50}%`;
+      fill.style.background = "var(--accent)";
+    } else {
+      fill.style.left = `${50 + a * 50}%`;
+      fill.style.width = `${-a * 50}%`;
+      fill.style.background = "var(--cable)";
+    }
+    $(`cmd-val-${i}`).textContent = `${a >= 0 ? "+" : ""}${a.toFixed(2)}`;
+  }
+
+  // Clearance & Hook load formula readouts with current numbers
+  const [cx, cy] = env.axisAtPlane;
+  let focusIdx = 0;
+  let maxLoad = -1;
+  for (let i = 0; i < 4; i++) {
+    if (env.tensions[i] > maxLoad) {
+      maxLoad = env.tensions[i];
+      focusIdx = i;
+    }
+  }
+  const [nx, ny] = OUTWARD[focusIdx];
+  const dFocus = env.cables[focusIdx] - (nx * cx + ny * cy);
+  const winMax = g.hook_tip_radius * Math.cos(rollRad);
+  const kKn = (g.stiffness ?? 250000) / 1000;
+  const cKn = (g.damping ?? 67000) / 1000;
+  const delta = Math.max(0, (env.hookDepths?.[focusIdx]) ?? 0);
+  const vz = (env.hookRelVz?.[focusIdx]) ?? 0;
+  const springKn = env.engaged[focusIdx] ? Math.max(0, kKn * delta - cKn * vz) : 0;
+
+  ui.formulaBox.textContent =
+    `Clearance (${CABLE_NAMES[focusIdx]}): d = c - n·axis = ${env.cables[focusIdx].toFixed(2)} - (${(nx * cx + ny * cy).toFixed(2)}) = ${dFocus.toFixed(2)} m\n` +
+    `Window: ${g.radius.toFixed(1)} <= d <= ${winMax.toFixed(2)} m  |  Hook tip: ${g.hook_tip_radius.toFixed(1)}*cos(${(rollRad * 57.3).toFixed(0)}°)\n` +
+    `Load (${CABLE_NAMES[focusIdx]}): F = max(0, k*δ - c*v_z) = ${kKn.toFixed(0)}*${delta.toFixed(3)} - ${cKn.toFixed(0)}*(${vz.toFixed(2)}) = ${springKn.toFixed(1)} kN (limit ${(g.load_limit / 1000).toFixed(0)} kN)`;
+
+  const rt = env.rewardTerms || {};
+  const rewPairs = [
+    ["shaping", `${(rt.shaping ?? 0).toFixed(3)} / ${state.cumReward.shaping.toFixed(2)}`],
+    ["hook_event", `${(rt.hook_event ?? 0).toFixed(2)} / ${state.cumReward.hook_event.toFixed(1)}`],
+    ["end", `${(rt.end ?? 0).toFixed(1)} / ${state.cumReward.end.toFixed(1)}`],
+    ["overload", `${(rt.overload ?? 0).toFixed(3)} / ${state.cumReward.overload.toFixed(2)}`],
+    ["smooth", `${(rt.action_smooth ?? 0).toFixed(3)} / ${state.cumReward.action_smooth.toFixed(2)}`],
+    ["critic V(s)", env.value !== null && env.value !== undefined ? env.value.toFixed(2) : "—"],
+  ];
+  ui.rewardBox.replaceChildren(...rewPairs.map(([k, v]) => kvItem(k, v)));
+}
 function buildCableRows() {
   const rows = CABLE_NAMES.map((name, idx) => {
     const tr = document.createElement("tr");
@@ -258,6 +376,7 @@ function startScenario(seed) {
   state.stepInFlight = false;
   state.latestEnv = null;
   state.latestEnvs = [];
+  state.cumReward = { shaping: 0, hook_event: 0, end: 0, overload: 0, action_smooth: 0 };
   state.roundRecorded = false;
   state.usedSlowMo = state.speed < 1.0;
   state.humanTarget = { cx: 0, cy: 0, gap: 6.0 };
@@ -375,7 +494,13 @@ worker.onmessage = ({ data }) => {
     state.stepInFlight = false;
     state.latestEnvs = data.envs;
     const env = data.envs[0];
+    if (env?.rewardTerms) {
+      for (const k of Object.keys(state.cumReward)) {
+        state.cumReward[k] += env.rewardTerms[k] ?? 0;
+      }
+    }
     updateTelemetry(env);
+    updateHowItDecides(env);
     if (scene3d) {
       scene3d.update(data.envs, {
         fairView: state.mode === "play" && state.fairView,
@@ -635,6 +760,7 @@ for (const btn of ui.camButtons) {
 
 ui.preset.value = state.preset;
 buildCableRows();
+buildCmdRows();
 setControlsEnabled(false);
 worker.postMessage({ type: "init", base: PYODIDE_BASE });
 requestAnimationFrame(loop);

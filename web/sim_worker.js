@@ -96,6 +96,10 @@ def _geometry():
         "travel_max": float(c["travel_max"]),
         "min_separation": float(c["min_separation"]),
         "load_limit": float(ct["hook_load_limit"]),
+        "stiffness": float(ct["vertical_stiffness"]),
+        "damping": float(ct["damping"]),
+        "max_accel": float(c["max_accel"]),
+        "max_speed": float(c["max_speed"]),
         "dt_ctrl": 1.0 / float(_cfg["time"]["control_rate_hz"]),
     }
 
@@ -152,6 +156,20 @@ def _sensed_pose(obs_row):
         "hookTipsDeck": tips_deck.tolist(),
     }
 
+def _predict_crossing(obs_row):
+    s = obs_row[:19].astype(np.float64)
+    z_hook = float(s[2])
+    vz = float(s[5])
+    t_impact = float(np.clip(z_hook / max(-vz, 0.5), 0.0, 0.35))
+    t_lead = min(t_impact, 0.25)
+    tx, ty = float(s[6]), float(s[7])
+    az = float(np.sqrt(max(1.0 - tx * tx - ty * ty, 0.25)))
+    pred_hook_xy = s[0:2] + s[3:5] * t_lead
+    pred_z = max(z_hook + vz * t_lead, 0.0)
+    lever = min(pred_z / az, float(_cfg["booster"]["hook_height"]))
+    centre_xy = pred_hook_xy - lever * np.array([tx, ty])
+    return [float(centre_xy[0]), float(centre_xy[1]), float(t_lead)]
+
 def _build_state_payload():
     b = _cfg["booster"]
     plane = float(_cfg["cables"]["plane_height"])
@@ -175,12 +193,17 @@ def _build_state_payload():
         hook_h = tips_deck[:, :, 2].mean(axis=1) - plane
 
         omega_w = np.einsum("nij,nj->ni", rot, st.omega)
-        _, _, live_load, _ = contact.hook_forces(
+        _, _, live_load, live_depth = contact.hook_forces(
             st.pos, st.vel, omega_w, rot, vec.sim.offsets,
             st.cable_pos, st.cable_vel, st.engaged, pose, deck_rot, _cfg,
             stiffness_scale=st.stiffness_scale[:, None],
             damping_scale=st.damping_scale[:, None],
         )
+        arm = np.einsum("nij,kj->nki", rot, vec.sim.offsets)
+        tip = st.pos[:, None, :] + arm
+        tip_vel = st.vel[:, None, :] + quat.cross(omega_w[:, None, :], arm)
+        frame_vel = pose.vel[:, None, :] + quat.cross(pose.omega[:, None, :], tip - pose.pos[:, None, :])
+        tip_rel_deck = np.einsum("nij,nki->nkj", deck_rot, tip_vel - frame_vel)
 
         code = int(st.outcome[0])
         terms = {}
@@ -202,6 +225,8 @@ def _build_state_payload():
             "cableVel": st.cable_vel[0].tolist(),
             "engaged": st.engaged[0].astype(bool).tolist(),
             "tensions": (hook_load_n / 1000.0).tolist(),
+            "hookDepths": live_depth[0].tolist(),
+            "hookRelVz": tip_rel_deck[0, :, 2].tolist(),
             "peakLoad": float(vec.ep_peak_load[0] / 1000.0),
             "actions": _last_actions[i].tolist() if i < len(_last_actions) else [0.0, 0.0, 0.0, 0.0],
             "rewardTerms": terms,
@@ -209,6 +234,7 @@ def _build_state_payload():
             "deckPos": pose.pos[0].tolist(),
             "deckQuat": pose.quat[0].tolist(),
             "axisAtPlane": [float(axis_xy[0, 0]), float(axis_xy[0, 1]), bool(spans[0])],
+            "predictedPlane": _predict_crossing(_obs_list[i][0]),
             "hookTipsDeck": tips_deck[0].tolist(),
             "hookHeight": float(hook_h[0]),
             "finalOffset": float(vec._hook_offset_xy(st)[0]),

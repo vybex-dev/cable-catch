@@ -297,6 +297,89 @@ kbd {
   gap: 6px;
 }
 
+.ctrl-summary {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.sub-head {
+  margin: 10px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.decide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  font-size: 11px;
+}
+
+.decide-kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--panel-alt);
+}
+
+.decide-kv span {
+  color: var(--muted);
+}
+
+.cmd-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.cmd-row {
+  display: grid;
+  grid-template-columns: 24px 1fr 48px;
+  align-items: center;
+  gap: 6px;
+}
+
+.cmd-track {
+  position: relative;
+  height: 8px;
+  background: var(--panel-alt);
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.cmd-track::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  width: 1px;
+  background: var(--line);
+}
+
+.cmd-fill {
+  position: absolute;
+  inset-block: 0;
+  background: var(--accent);
+}
+
+.formula-box {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--panel-alt);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-line;
+}
+
 .num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;

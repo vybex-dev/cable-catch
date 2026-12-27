@@ -186,6 +186,23 @@
         </table>
         <p id="facts" class="facts num"></p>
       </section>
+
+      <section id="decide-card" class="card">
+        <h2>How It Decides</h2>
+        <p id="ctrl-summary" class="ctrl-summary"></p>
+
+        <div class="sub-head">Live Inputs (35-dim obs) &amp; Predicted Crossing</div>
+        <div id="decide-inputs" class="decide-grid num"></div>
+
+        <div class="sub-head">4 Cable Commands (accel ∈ [-1, 1])</div>
+        <div id="cmd-bars" class="cmd-bars num"></div>
+
+        <div class="sub-head">Clearance &amp; Hook Load Formulas</div>
+        <div id="formula-box" class="formula-box num"></div>
+
+        <div class="sub-head">Reward Terms (step / cumulative)</div>
+        <div id="reward-box" class="decide-grid num"></div>
+      </section>
     </aside>
   </main>
 
