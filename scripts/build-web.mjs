@@ -8,6 +8,7 @@ const distDir = path.join(root, "dist");
 const WEB_APP_FILES = [
   "index.html",
   "styles.css",
+  "footer.css",
   "app.js",
   "scene.js",
   "textures.js",

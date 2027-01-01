@@ -2,10 +2,16 @@
 <meta charset="utf-8">
 <title>CableCatch browser speed check</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}pre{white-space:pre-wrap}</style>
+<link rel="stylesheet" href="footer.css">
 <h1>Browser speed check</h1>
 <p>Runs one environment in Pyodide inside a Web Worker and compares it with the
 native run saved by <code>python -m eval.bench</code>.</p>
 <pre id="out">Starting</pre>
+<footer class="site-footer" style="grid-template-columns:1fr;justify-items:start;text-align:left;border-radius:6px;margin-top:2rem">
+  <p>© 2027 CableCatch. A software-only simulator, not a replica of a real recovery.</p>
+  <p>Browser speed and accuracy check.</p>
+  <a class="powered-by-vybex" style="justify-self:start" href="https://vybex-dev.vercel.app" target="_blank" rel="noopener">Powered by <span class="pbv-wordmark">VYBEX</span></a>
+</footer>
 <script type="module">
 const TARGET = 2.0;        // times real time, spec Part 2
 const TOLERANCE = 1e-6;    // largest allowed difference in any state value
